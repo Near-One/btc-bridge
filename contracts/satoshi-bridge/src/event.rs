@@ -90,6 +90,12 @@ pub enum Event<'a> {
         index: Option<usize>,
         err_msg: String,
     },
+    ForceCancelWithdraw {
+        account_id: &'a AccountId,
+        btc_pending_id: &'a String,
+        amount: U128,
+        refund: bool,
+    },
     RefundRequested {
         deposit_msg: DepositMsg,
         utxo_storage_key: String,

@@ -4277,3 +4277,168 @@ async fn test_unpaused_public_withdraw_allows_any_sender() {
         1
     );
 }
+
+#[tokio::test]
+async fn test_force_cancel_withdraw() {
+    let worker = near_workspaces::sandbox().await.unwrap();
+    let context = Context::new(&worker, Some(CHAIN.to_string())).await;
+    check!(context.set_deposit_bridge_fee(10000, 0, 9000));
+    check!(context.set_withdraw_bridge_fee(20000, 0, 9000));
+    let config = context.get_bridge_config().await.unwrap();
+    let withdraw_change_address = context.get_change_address().await.unwrap();
+    register_deposit_recipients(&context).await;
+    let deposit_msg = DepositMsg {
+        recipient_id: context.get_account_by_name("alice").sdk_id(),
+        post_actions: None,
+        extra_msg: None,
+        safe_deposit: chain_safe_deposit(),
+        refund_address: None,
+    };
+    let alice_btc_deposit_address = context
+        .get_user_deposit_address(deposit_msg.clone())
+        .await
+        .unwrap();
+    check!(context.verify_deposit_v2(
+        "relayer",
+        deposit_msg,
+        generate_transaction_bytes(
+            vec![(
+                "c6774e76452c36bba6c357653f620a4364fc063ba021e2acf6049f8d9e6b0234",
+                1,
+                None,
+            ),],
+            vec![
+                ("1MgiBKohM2poApYamQadp21vJrNyh5T19G", 90000),
+                (alice_btc_deposit_address.as_str(), 500000),
+            ],
+        ),
+        1,
+        proof_json(
+            "0000000000000c3f818b0b6374c609dd8e548a0a9e61065e942cd466c426e00d".to_string(),
+            1,
+            vec![]
+        )
+    ));
+    // Zcash deposits are safe deposits, which charge no fee.
+    let alice_balance = context.ft_balance_of("alice").await.unwrap().0;
+    let bridge_balance = context.ft_balance_of("bridge").await.unwrap().0;
+    let metadata = context.get_metadata().await.unwrap();
+    let protocol_fee = metadata.cur_available_protocol_fee;
+    let acc_protocol_fee = metadata.acc_collected_protocol_fee;
+
+    let utxos = context.get_utxos_paged().await.unwrap();
+    let utxo_key = utxos.keys().next().unwrap().clone();
+    let utxo = utxo_key.split('@').collect::<Vec<_>>();
+    let withdraw_amount = 200000;
+    let btc_gas_fee = 10000;
+    let withdraw_fee = config.withdraw_bridge_fee.get_fee(withdraw_amount);
+    let change_amount = 500000 - (withdraw_amount - withdraw_fee) as u64;
+    let withdraw_msg = || TokenReceiverMessage::Withdraw {
+        target_btc_address: TARGET_ADDRESS.to_string(),
+        input: vec![OutPoint {
+            txid: utxo[0].parse().unwrap(),
+            vout: utxo[1].parse().unwrap(),
+        }],
+        output: vec![
+            generate_tx_out(
+                (withdraw_amount - btc_gas_fee - withdraw_fee) as u64,
+                TARGET_ADDRESS,
+                get_chain(),
+            ),
+            generate_tx_out(change_amount, withdraw_change_address.as_str(), get_chain()),
+        ],
+        max_gas_fee: None,
+        chain_specific_data: None,
+    };
+    let pending_id = || async {
+        context
+            .get_btc_pending_infos_paged()
+            .await
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone()
+    };
+    let assert_cancelled = || async {
+        assert!(context
+            .get_btc_pending_infos_paged()
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(context
+            .get_account("alice")
+            .await
+            .unwrap()
+            .unwrap()
+            .btc_pending_sign_ids
+            .is_empty());
+        let utxos = context.get_utxos_paged().await.unwrap();
+        assert_eq!(utxos.len(), 1);
+        assert_eq!(utxos[&utxo_key].balance, 500000);
+    };
+
+    // Cancel with refund: alice gets the whole amount back, withdraw fee included.
+    check!(context.do_withdraw("alice", "bridge", withdraw_amount, withdraw_msg()));
+    assert!(context.get_utxos_paged().await.unwrap().is_empty());
+    let btc_pending_sign_id = pending_id().await;
+    check!(
+        context.force_cancel_withdraw("alice", &btc_pending_sign_id, true),
+        "Insufficient permissions"
+    );
+    check!(
+        context.force_cancel_withdraw("root", &btc_pending_sign_id, true),
+        "Withdraw is not stuck yet"
+    );
+    check!(context.set_max_btc_tx_pending_sec(0));
+    // Pending time has a one-second resolution.
+    worker.fast_forward(5).await.unwrap();
+    check!(context.force_cancel_withdraw("root", &btc_pending_sign_id, true));
+    assert_cancelled().await;
+    assert_eq!(
+        context.ft_balance_of("alice").await.unwrap().0,
+        alice_balance
+    );
+    assert_eq!(
+        context.ft_balance_of("bridge").await.unwrap().0,
+        bridge_balance
+    );
+    let metadata = context.get_metadata().await.unwrap();
+    assert_eq!(metadata.cur_available_protocol_fee, protocol_fee);
+    assert_eq!(metadata.acc_collected_protocol_fee, acc_protocol_fee);
+
+    // Cancel without refund: the bridge keeps the amount as protocol fee.
+    check!(context.do_withdraw("alice", "bridge", withdraw_amount, withdraw_msg()));
+    let btc_pending_sign_id = pending_id().await;
+    worker.fast_forward(5).await.unwrap();
+    check!(context.force_cancel_withdraw("root", &btc_pending_sign_id, false));
+    assert_cancelled().await;
+    assert_eq!(
+        context.ft_balance_of("alice").await.unwrap().0,
+        alice_balance - withdraw_amount
+    );
+    assert_eq!(
+        context.ft_balance_of("bridge").await.unwrap().0,
+        bridge_balance + withdraw_amount
+    );
+    let metadata = context.get_metadata().await.unwrap();
+    assert_eq!(
+        metadata.cur_available_protocol_fee,
+        protocol_fee + withdraw_amount
+    );
+    assert_eq!(
+        metadata.acc_collected_protocol_fee,
+        acc_protocol_fee + withdraw_amount
+    );
+    assert_eq!(500000, context.ft_total_supply().await.unwrap().0);
+
+    // A signed withdraw can be broadcast, so it cannot be force canceled.
+    check!(context.do_withdraw("alice", "bridge", withdraw_amount, withdraw_msg()));
+    let btc_pending_sign_id = pending_id().await;
+    check!(context.sign_btc_transaction("relayer", &btc_pending_sign_id, 0, 0));
+    worker.fast_forward(5).await.unwrap();
+    check!(
+        context.force_cancel_withdraw("root", &btc_pending_sign_id, true),
+        "Not pending sign stage"
+    );
+}
