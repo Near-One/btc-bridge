@@ -164,6 +164,7 @@ impl From<ConfigV0> for Config {
             rbf_num_limit,
             max_btc_tx_pending_sec,
         } = c;
+        let own_tx_confirmations = default_own_tx_confirmations(&confirmations_strategy);
 
         let chain = if env::current_account_id().as_str().ends_with(".testnet") {
             crate::network::Chain::BitcoinTestnet
@@ -202,6 +203,7 @@ impl From<ConfigV0> for Config {
             unhealthy_utxo_amount: 1000,
             refund_timelock_sec: crate::config::DEFAULT_REFUND_TIMELOCK_SEC,
             unsafe_refund_timelock_sec: crate::config::DEFAULT_UNSAFE_REFUND_TIMELOCK_SEC,
+            own_tx_confirmations,
             #[cfg(feature = "zcash")]
             expiry_height_gap: 1000,
         }
@@ -306,6 +308,7 @@ impl From<ConfigV1> for Config {
             #[cfg(feature = "zcash")]
             expiry_height_gap,
         } = c;
+        let own_tx_confirmations = default_own_tx_confirmations(&confirmations_strategy);
 
         let chain = if env::current_account_id().as_str().ends_with(".testnet") {
             crate::network::Chain::BitcoinTestnet
@@ -344,6 +347,7 @@ impl From<ConfigV1> for Config {
             unhealthy_utxo_amount,
             refund_timelock_sec: crate::config::DEFAULT_REFUND_TIMELOCK_SEC,
             unsafe_refund_timelock_sec: crate::config::DEFAULT_UNSAFE_REFUND_TIMELOCK_SEC,
+            own_tx_confirmations,
             #[cfg(feature = "zcash")]
             expiry_height_gap,
         }
@@ -562,6 +566,7 @@ impl From<ConfigV2> for Config {
             #[cfg(feature = "zcash")]
             expiry_height_gap,
         } = c;
+        let own_tx_confirmations = default_own_tx_confirmations(&confirmations_strategy);
 
         Self {
             chain,
@@ -594,6 +599,7 @@ impl From<ConfigV2> for Config {
             unhealthy_utxo_amount,
             refund_timelock_sec: crate::config::DEFAULT_REFUND_TIMELOCK_SEC,
             unsafe_refund_timelock_sec: crate::config::DEFAULT_UNSAFE_REFUND_TIMELOCK_SEC,
+            own_tx_confirmations,
             #[cfg(feature = "zcash")]
             expiry_height_gap,
         }
@@ -744,6 +750,7 @@ impl From<ConfigV3> for Config {
             #[cfg(feature = "zcash")]
             expiry_height_gap,
         } = c;
+        let own_tx_confirmations = default_own_tx_confirmations(&confirmations_strategy);
 
         Self {
             chain,
@@ -776,6 +783,7 @@ impl From<ConfigV3> for Config {
             unhealthy_utxo_amount,
             refund_timelock_sec,
             unsafe_refund_timelock_sec: crate::config::DEFAULT_UNSAFE_REFUND_TIMELOCK_SEC,
+            own_tx_confirmations,
             #[cfg(feature = "zcash")]
             expiry_height_gap,
         }
@@ -874,7 +882,7 @@ impl From<ContractDataV4> for ContractData {
 // occupy discriminant 5; old `VRefundRequest::V0` entries upgrade lazily on read.
 #[near(serializers = [borsh])]
 pub struct ContractDataV5 {
-    pub config: LazyOption<Config>,
+    pub config: LazyOption<ConfigV4>,
     pub accounts: IterableMap<AccountId, VAccount>,
     pub utxos: IterableMap<String, VUTXO>,
     pub unavailable_utxos: IterableMap<String, VUTXO>,
@@ -921,16 +929,15 @@ impl From<ContractDataV5> for ContractData {
             refund_requests,
         } = c;
 
-        let ring_capacity = BlockAmountRing::capacity_for(
-            config
-                .get()
-                .as_ref()
-                .expect("ContractDataV5: config missing"),
-        );
+        let new_config: Config = config
+            .get()
+            .clone()
+            .expect("ContractDataV5: config missing")
+            .into();
+        let ring_capacity = BlockAmountRing::capacity_for(&new_config);
 
         Self {
-            // `config` is already the current `Config` (with `unsafe_refund_timelock_sec`).
-            config,
+            config: LazyOption::new(StorageKey::Config, Some(new_config)),
             accounts,
             utxos,
             unavailable_utxos,
@@ -962,7 +969,7 @@ impl From<ContractDataV5> for ContractData {
 
 #[near(serializers = [borsh])]
 pub struct ContractDataV6 {
-    pub config: LazyOption<Config>,
+    pub config: LazyOption<ConfigV4>,
     pub accounts: IterableMap<AccountId, VAccount>,
     pub utxos: IterableMap<String, VUTXO>,
     pub unavailable_utxos: IterableMap<String, VUTXO>,
@@ -1007,15 +1014,15 @@ impl From<ContractDataV6> for ContractData {
             refund_requests,
         } = c;
 
-        let ring_capacity = BlockAmountRing::capacity_for(
-            config
-                .get()
-                .as_ref()
-                .expect("ContractDataV6: config missing"),
-        );
+        let new_config: Config = config
+            .get()
+            .clone()
+            .expect("ContractDataV6: config missing")
+            .into();
+        let ring_capacity = BlockAmountRing::capacity_for(&new_config);
 
         Self {
-            config,
+            config: LazyOption::new(StorageKey::Config, Some(new_config)),
             accounts,
             utxos,
             utxos_in_progress: IterableMap::new(StorageKey::UTXOsInProgress),
@@ -1042,7 +1049,7 @@ impl From<ContractDataV6> for ContractData {
 
 #[near(serializers = [borsh])]
 pub struct ContractDataV7 {
-    pub config: LazyOption<Config>,
+    pub config: LazyOption<ConfigV4>,
     pub accounts: IterableMap<AccountId, VAccount>,
     pub utxos: IterableMap<String, VUTXO>,
     pub utxos_in_progress: IterableMap<String, UTXOStatus>,
@@ -1089,15 +1096,15 @@ impl From<ContractDataV7> for ContractData {
             refund_requests,
         } = c;
 
-        let ring_capacity = BlockAmountRing::capacity_for(
-            config
-                .get()
-                .as_ref()
-                .expect("ContractDataV7: config missing"),
-        );
+        let new_config: Config = config
+            .get()
+            .clone()
+            .expect("ContractDataV7: config missing")
+            .into();
+        let ring_capacity = BlockAmountRing::capacity_for(&new_config);
 
         Self {
-            config,
+            config: LazyOption::new(StorageKey::Config, Some(new_config)),
             accounts,
             utxos,
             utxos_in_progress,
@@ -1120,4 +1127,214 @@ impl From<ContractDataV7> for ContractData {
             block_bridge_amounts: BlockAmountRing::new(ring_capacity),
         }
     }
+}
+
+#[near(serializers = [borsh])]
+#[derive(Clone)]
+pub struct ConfigV4 {
+    pub chain: crate::network::Chain,
+    pub btc_light_client_account_id: AccountId,
+    pub nbtc_account_id: AccountId,
+    pub chain_signatures_account_id: AccountId,
+    pub chain_signatures_root_public_key: Option<PublicKey>,
+    pub change_address: Option<String>,
+    pub confirmations_strategy: HashMap<String, u8>,
+    pub confirmations_delta: u8,
+    pub extra_msg_confirmations_delta: u8,
+    pub deposit_bridge_fee: BridgeFee,
+    pub withdraw_bridge_fee: BridgeFee,
+    pub min_deposit_amount: u128,
+    pub min_withdraw_amount: u128,
+    pub min_change_amount: u128,
+    pub max_change_amount: u128,
+    pub min_btc_gas_fee: u128,
+    pub max_btc_gas_fee: u128,
+    pub max_withdrawal_input_number: u8,
+    pub max_change_number: u8,
+    pub max_active_utxo_management_input_number: u8,
+    pub max_active_utxo_management_output_number: u8,
+    pub active_management_lower_limit: u32,
+    pub active_management_upper_limit: u32,
+    pub passive_management_lower_limit: u32,
+    pub passive_management_upper_limit: u32,
+    pub rbf_num_limit: u8,
+    pub max_btc_tx_pending_sec: u32,
+    pub unhealthy_utxo_amount: u64,
+    pub refund_timelock_sec: u64,
+    pub unsafe_refund_timelock_sec: u64,
+    #[cfg(feature = "zcash")]
+    pub expiry_height_gap: u32,
+}
+
+impl From<ConfigV4> for Config {
+    fn from(c: ConfigV4) -> Self {
+        let ConfigV4 {
+            chain,
+            btc_light_client_account_id,
+            nbtc_account_id,
+            chain_signatures_account_id,
+            chain_signatures_root_public_key,
+            change_address,
+            confirmations_strategy,
+            confirmations_delta,
+            extra_msg_confirmations_delta,
+            deposit_bridge_fee,
+            withdraw_bridge_fee,
+            min_deposit_amount,
+            min_withdraw_amount,
+            min_change_amount,
+            max_change_amount,
+            min_btc_gas_fee,
+            max_btc_gas_fee,
+            max_withdrawal_input_number,
+            max_change_number,
+            max_active_utxo_management_input_number,
+            max_active_utxo_management_output_number,
+            active_management_lower_limit,
+            active_management_upper_limit,
+            passive_management_lower_limit,
+            passive_management_upper_limit,
+            rbf_num_limit,
+            max_btc_tx_pending_sec,
+            unhealthy_utxo_amount,
+            refund_timelock_sec,
+            unsafe_refund_timelock_sec,
+            #[cfg(feature = "zcash")]
+            expiry_height_gap,
+        } = c;
+        let own_tx_confirmations = default_own_tx_confirmations(&confirmations_strategy);
+
+        Self {
+            chain,
+            btc_light_client_account_id,
+            nbtc_account_id,
+            chain_signatures_account_id,
+            chain_signatures_root_public_key,
+            change_address,
+            confirmations_strategy,
+            confirmations_delta,
+            extra_msg_confirmations_delta,
+            deposit_bridge_fee,
+            withdraw_bridge_fee,
+            min_deposit_amount,
+            min_withdraw_amount,
+            min_change_amount,
+            max_change_amount,
+            min_btc_gas_fee,
+            max_btc_gas_fee,
+            max_withdrawal_input_number,
+            max_change_number,
+            max_active_utxo_management_input_number,
+            max_active_utxo_management_output_number,
+            active_management_lower_limit,
+            active_management_upper_limit,
+            passive_management_lower_limit,
+            passive_management_upper_limit,
+            rbf_num_limit,
+            max_btc_tx_pending_sec,
+            unhealthy_utxo_amount,
+            refund_timelock_sec,
+            unsafe_refund_timelock_sec,
+            own_tx_confirmations,
+            #[cfg(feature = "zcash")]
+            expiry_height_gap,
+        }
+    }
+}
+
+#[near(serializers = [borsh])]
+pub struct ContractDataV8 {
+    pub config: LazyOption<ConfigV4>,
+    pub accounts: IterableMap<AccountId, VAccount>,
+    pub utxos: IterableMap<String, VUTXO>,
+    pub utxos_in_progress: IterableMap<String, UTXOStatus>,
+    pub unavailable_utxos: IterableMap<String, VUTXO>,
+    pub verified_deposit_utxo: LookupSet<String>,
+    pub btc_pending_infos: IterableMap<String, VBTCPendingInfo>,
+    pub rbf_txs: IterableMap<String, HashSet<String>>,
+    pub relayer_white_list: IterableSet<AccountId>,
+    pub extra_msg_relayer_white_list: IterableSet<AccountId>,
+    pub post_action_receiver_id_white_list: IterableSet<AccountId>,
+    pub post_action_msg_templates: IterableMap<AccountId, HashSet<String>>,
+    pub pending_tx_limits: IterableMap<AccountId, u32>,
+    pub lost_found: IterableMap<AccountId, u128>,
+    pub acc_collected_protocol_fee: u128,
+    pub cur_available_protocol_fee: u128,
+    pub acc_claimed_protocol_fee: u128,
+    pub cur_reserved_protocol_fee: u128,
+    pub acc_protocol_fee_for_gas: u128,
+    pub refund_requests: IterableMap<String, VRefundRequest>,
+    pub block_bridge_amounts: BlockAmountRing,
+}
+
+impl From<ContractDataV8> for ContractData {
+    fn from(c: ContractDataV8) -> Self {
+        let ContractDataV8 {
+            config,
+            accounts,
+            utxos,
+            utxos_in_progress,
+            unavailable_utxos,
+            verified_deposit_utxo,
+            btc_pending_infos,
+            rbf_txs,
+            relayer_white_list,
+            extra_msg_relayer_white_list,
+            post_action_receiver_id_white_list,
+            post_action_msg_templates,
+            pending_tx_limits,
+            lost_found,
+            acc_collected_protocol_fee,
+            cur_available_protocol_fee,
+            acc_claimed_protocol_fee,
+            cur_reserved_protocol_fee,
+            acc_protocol_fee_for_gas,
+            refund_requests,
+            block_bridge_amounts,
+        } = c;
+
+        let new_config: Config = config
+            .get()
+            .clone()
+            .expect("ContractDataV8: config missing")
+            .into();
+
+        Self {
+            config: LazyOption::new(StorageKey::Config, Some(new_config)),
+            accounts,
+            utxos,
+            utxos_in_progress,
+            unavailable_utxos,
+            verified_deposit_utxo,
+            btc_pending_infos,
+            rbf_txs,
+            relayer_white_list,
+            extra_msg_relayer_white_list,
+            post_action_receiver_id_white_list,
+            post_action_msg_templates,
+            pending_tx_limits,
+            lost_found,
+            acc_collected_protocol_fee,
+            cur_available_protocol_fee,
+            acc_claimed_protocol_fee,
+            cur_reserved_protocol_fee,
+            acc_protocol_fee_for_gas,
+            refund_requests,
+            block_bridge_amounts,
+        }
+    }
+}
+
+#[cfg(not(feature = "zcash"))]
+fn default_own_tx_confirmations(_confirmations_strategy: &HashMap<String, u8>) -> u8 {
+    1
+}
+
+#[cfg(feature = "zcash")]
+fn default_own_tx_confirmations(confirmations_strategy: &HashMap<String, u8>) -> u8 {
+    confirmations_strategy
+        .values()
+        .min()
+        .copied()
+        .unwrap_or_else(|| env::panic_str("confirmations_strategy is empty"))
 }

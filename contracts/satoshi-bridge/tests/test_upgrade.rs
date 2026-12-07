@@ -64,6 +64,7 @@ async fn test_zcash_bridge_upgrade_from_v0_9_5() {
         config.unsafe_refund_timelock_sec,
         DEFAULT_UNSAFE_REFUND_TIMELOCK_SEC
     );
+    assert_eq!(config.own_tx_confirmations, 2);
 
     let refund_requests: std::collections::HashMap<String, near_sdk::serde_json::Value> =
         upgrade_context
@@ -191,6 +192,7 @@ async fn test_btc_bridge_upgrade_from_v0_9_2_state_migration() {
         config.unsafe_refund_timelock_sec,
         DEFAULT_UNSAFE_REFUND_TIMELOCK_SEC
     );
+    assert_eq!(config.own_tx_confirmations, 1);
 }
 
 #[tokio::test]

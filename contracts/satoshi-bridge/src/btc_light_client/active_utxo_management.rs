@@ -17,8 +17,9 @@ impl Contract {
         btc_pending_info: &BTCPendingInfo,
     ) -> Promise {
         let config = self.internal_config();
-        let confirmations = config.get_confirmations(btc_pending_info.actual_received_amount)
-            + self.relayer_delta(&env::predecessor_account_id());
+        let has_alternative_txs = self.has_alternative_txs(&tx_id, btc_pending_info);
+        let confirmations =
+            self.own_tx_required_confirmations(btc_pending_info, has_alternative_txs);
         self.verify_transaction_inclusion_promise(
             config.btc_light_client_account_id.clone(),
             tx_id.clone(),
@@ -31,7 +32,7 @@ impl Contract {
         .then(
             Self::ext(env::current_account_id())
                 .with_static_gas(GAS_FOR_VERIFY_ACTIVE_UTXO_MANAGEMENT_CALL_BACK)
-                .verify_active_utxo_management_callback(tx_id),
+                .verify_active_utxo_management_callback(tx_id, has_alternative_txs),
         )
     }
 
@@ -133,12 +134,14 @@ impl Contract {
     pub fn verify_active_utxo_management_callback(
         &mut self,
         tx_id: String,
+        has_alternative_txs: bool,
     ) -> PromiseOrValue<bool> {
         let result_bytes = env::promise_result_checked(0, MAX_BOOL_RESULT)
             .expect("Call verify_transaction_inclusion failed");
         let is_valid = serde_json::from_slice::<bool>(&result_bytes)
             .expect("verify_transaction_inclusion return not bool");
         require!(is_valid, "verify_transaction_inclusion return false");
+        self.assert_no_new_alternative_txs(&tx_id, has_alternative_txs);
         self.internal_unwrap_btc_pending_info(&tx_id)
             .assert_pending_verify();
         self.internal_unwrap_mut_btc_pending_info(&tx_id)

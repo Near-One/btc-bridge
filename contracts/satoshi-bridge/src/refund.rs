@@ -509,8 +509,9 @@ impl Contract {
         btc_pending_info: &BTCPendingInfo,
     ) -> Promise {
         let config = self.internal_config();
-        let confirmations = config.get_confirmations(btc_pending_info.actual_received_amount)
-            + self.relayer_delta(&env::predecessor_account_id());
+        let has_alternative_txs = self.has_alternative_txs(&tx_id, btc_pending_info);
+        let confirmations =
+            self.own_tx_required_confirmations(btc_pending_info, has_alternative_txs);
         self.verify_transaction_inclusion_promise(
             config.btc_light_client_account_id.clone(),
             tx_id.clone(),
@@ -523,7 +524,7 @@ impl Contract {
         .then(
             Self::ext(env::current_account_id())
                 .with_static_gas(GAS_FOR_VERIFY_REFUND_CALLBACK)
-                .verify_refund_finalize_callback(tx_id),
+                .verify_refund_finalize_callback(tx_id, has_alternative_txs),
         )
     }
 }
@@ -531,12 +532,17 @@ impl Contract {
 #[near]
 impl Contract {
     #[private]
-    pub fn verify_refund_finalize_callback(&mut self, tx_id: String) -> bool {
+    pub fn verify_refund_finalize_callback(
+        &mut self,
+        tx_id: String,
+        has_alternative_txs: bool,
+    ) -> bool {
         let result_bytes = env::promise_result_checked(0, MAX_BOOL_RESULT)
             .expect("Call verify_transaction_inclusion failed");
         let is_valid = serde_json::from_slice::<bool>(&result_bytes)
             .expect("verify_transaction_inclusion return not bool");
         require!(is_valid, "verify_transaction_inclusion return false");
+        self.assert_no_new_alternative_txs(&tx_id, has_alternative_txs);
 
         let btc_pending_info = self.internal_unwrap_btc_pending_info(&tx_id).clone();
         btc_pending_info.assert_refund_pending_verify_tx();

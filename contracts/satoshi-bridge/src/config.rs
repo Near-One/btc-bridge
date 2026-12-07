@@ -1,6 +1,6 @@
 use crate::{
     env, near, network, network::Address, require, u128_dec_format, u128_dec_format_option,
-    AccountId, Contract, HashMap, PublicKey, ScriptBuf,
+    AccountId, BTCPendingInfo, Contract, HashMap, PublicKey, ScriptBuf,
 };
 
 pub const MAX_RATIO: u32 = 10000;
@@ -116,6 +116,9 @@ pub struct Config {
     // Timelock for refunds where the refund address comes from the request caller
     // (`deposit_msg.refund_address` was None). Must be >= `refund_timelock_sec`. 0 disables the delay.
     pub unsafe_refund_timelock_sec: u64,
+    // Confirmations required to verify a bridge-signed transaction (withdraw, active UTXO
+    // management, refund) that has no RBF or cancel alternatives.
+    pub own_tx_confirmations: u8,
     #[cfg(feature = "zcash")]
     pub expiry_height_gap: u32,
 }
@@ -171,6 +174,10 @@ impl Config {
         require!(
             self.refund_timelock_sec <= self.unsafe_refund_timelock_sec,
             "refund_timelock_sec must be <= unsafe_refund_timelock_sec"
+        );
+        require!(
+            (1..=100).contains(&self.own_tx_confirmations),
+            "Invalid own_tx_confirmations"
         );
         require!(
             self.min_deposit_amount > self.deposit_bridge_fee.fee_min,
@@ -318,6 +325,7 @@ pub struct ConfigUpdate {
     pub unhealthy_utxo_amount: Option<u64>,
     pub refund_timelock_sec: Option<u64>,
     pub unsafe_refund_timelock_sec: Option<u64>,
+    pub own_tx_confirmations: Option<u8>,
 }
 
 impl ConfigUpdate {
@@ -354,6 +362,7 @@ impl ConfigUpdate {
         set_if_some!(unhealthy_utxo_amount);
         set_if_some!(refund_timelock_sec);
         set_if_some!(unsafe_refund_timelock_sec);
+        set_if_some!(own_tx_confirmations);
 
         config.assert_valid();
     }
@@ -382,6 +391,36 @@ impl Contract {
         } else {
             u64::from(self.internal_config().confirmations_delta)
         }
+    }
+
+    pub(crate) fn has_alternative_txs(
+        &self,
+        tx_id: &str,
+        btc_pending_info: &BTCPendingInfo,
+    ) -> bool {
+        btc_pending_info.get_original_tx_id().is_some() || self.data().rbf_txs.contains_key(tx_id)
+    }
+
+    pub(crate) fn own_tx_required_confirmations(
+        &self,
+        btc_pending_info: &BTCPendingInfo,
+        has_alternative_txs: bool,
+    ) -> u64 {
+        let config = self.internal_config();
+        let confirmations = if has_alternative_txs {
+            config.get_confirmations(btc_pending_info.actual_received_amount)
+        } else {
+            u64::from(config.own_tx_confirmations)
+        };
+        confirmations + self.relayer_delta(&env::predecessor_account_id())
+    }
+
+    pub(crate) fn assert_no_new_alternative_txs(&self, tx_id: &String, had_alternative_txs: bool) {
+        require!(
+            had_alternative_txs
+                || !self.has_alternative_txs(tx_id, self.internal_unwrap_btc_pending_info(tx_id)),
+            "Alternative transaction created during verification"
+        );
     }
 
     pub(crate) fn extra_msg_relayer_delta(&self, relayer_account_id: &AccountId) -> u64 {
@@ -636,5 +675,133 @@ mod tests {
                 .is_some(),
             "transparent address must resolve to a scriptPubKey"
         );
+    }
+
+    fn insert_pending_info(contract: &mut Contract, tx_id: &str, state: PendingInfoState) {
+        let btc_pending_info = BTCPendingInfo {
+            account_id: user_id(),
+            btc_pending_id: tx_id.to_string(),
+            transfer_amount: 1_000_000,
+            actual_received_amount: 900_000,
+            withdraw_fee: 50_000,
+            gas_fee: 1_000,
+            burn_amount: 901_000,
+            psbt_hex: String::new(),
+            vutxos: vec![],
+            signatures: vec![],
+            tx_bytes_with_sign: None,
+            create_time_sec: 0,
+            last_sign_time_sec: 0,
+            state,
+        };
+        contract
+            .data_mut()
+            .btc_pending_infos
+            .insert(tx_id.to_string(), btc_pending_info.into());
+    }
+
+    fn original_state() -> PendingInfoState {
+        PendingInfoState::WithdrawOriginal(OriginalState {
+            stage: PendingInfoStage::PendingVerify,
+            max_gas_fee: 1_000,
+            last_rbf_time_sec: None,
+            cancel_rbf_reserved: None,
+        })
+    }
+
+    fn required_confirmations(contract: &Contract, tx_id: &str) -> u64 {
+        let tx_id = tx_id.to_string();
+        let btc_pending_info = contract.internal_unwrap_btc_pending_info(&tx_id);
+        let has_alternative_txs = contract.has_alternative_txs(&tx_id, btc_pending_info);
+        contract.own_tx_required_confirmations(btc_pending_info, has_alternative_txs)
+    }
+
+    #[test]
+    fn test_own_tx_without_alternatives_uses_own_tx_confirmations() {
+        let mut unit_env = init_unit_env();
+        insert_pending_info(&mut unit_env.contract, "original", original_state());
+
+        assert_eq!(
+            required_confirmations(&unit_env.contract, "original"),
+            1 + 1
+        );
+    }
+
+    #[test]
+    fn test_own_tx_with_rbf_uses_confirmations_strategy() {
+        let mut unit_env = init_unit_env();
+        insert_pending_info(&mut unit_env.contract, "original", original_state());
+        insert_pending_info(
+            &mut unit_env.contract,
+            "rbf",
+            PendingInfoState::WithdrawUserRbf(RbfState {
+                stage: PendingInfoStage::PendingVerify,
+                original_tx_id: "original".to_string(),
+            }),
+        );
+        unit_env
+            .contract
+            .data_mut()
+            .rbf_txs
+            .insert("original".to_string(), HashSet::from(["rbf".to_string()]));
+
+        assert_eq!(
+            required_confirmations(&unit_env.contract, "original"),
+            2 + 1
+        );
+        assert_eq!(required_confirmations(&unit_env.contract, "rbf"), 2 + 1);
+    }
+
+    #[test]
+    fn test_own_tx_from_whitelisted_relayer_has_no_delta() {
+        let mut unit_env = init_unit_env();
+        insert_pending_info(&mut unit_env.contract, "original", original_state());
+        unit_env
+            .contract
+            .data_mut()
+            .relayer_white_list
+            .insert(owner_id());
+
+        assert_eq!(required_confirmations(&unit_env.contract, "original"), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "Alternative transaction created during verification")]
+    fn test_alternative_created_during_verification_is_rejected() {
+        let mut unit_env = init_unit_env();
+        insert_pending_info(&mut unit_env.contract, "original", original_state());
+        unit_env
+            .contract
+            .data_mut()
+            .rbf_txs
+            .insert("original".to_string(), HashSet::from(["rbf".to_string()]));
+
+        unit_env
+            .contract
+            .assert_no_new_alternative_txs(&"original".to_string(), false);
+    }
+
+    #[test]
+    fn test_alternative_known_before_verification_is_accepted() {
+        let mut unit_env = init_unit_env();
+        insert_pending_info(&mut unit_env.contract, "original", original_state());
+        unit_env
+            .contract
+            .data_mut()
+            .rbf_txs
+            .insert("original".to_string(), HashSet::from(["rbf".to_string()]));
+
+        unit_env
+            .contract
+            .assert_no_new_alternative_txs(&"original".to_string(), true);
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid own_tx_confirmations")]
+    fn test_config_rejects_zero_own_tx_confirmations() {
+        let mut unit_env = init_unit_env();
+        let update: ConfigUpdate =
+            serde_json::from_str(r#"{ "own_tx_confirmations": 0 }"#).unwrap();
+        update.apply(unit_env.contract.internal_mut_config());
     }
 }
