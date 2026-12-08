@@ -47,13 +47,18 @@ pub enum Event<'a> {
         sign_index: usize,
         signature: &'a SignatureResponse,
     },
+    /// Exactly one of `tx_bytes` and `tx_bytes_base64` is set.
     SignedBtcTransaction {
         account_id: &'a AccountId,
         tx_id: String,
-        #[cfg(not(feature = "zcash"))]
-        tx_bytes: &'a Vec<u8>,
-        #[cfg(feature = "zcash")]
-        tx_bytes_base64: String,
+        /// The signed transaction as a JSON number array. Only Bitcoin, only
+        /// `sign_btc_transaction`; kept for existing indexers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tx_bytes: Option<&'a Vec<u8>>,
+        /// The signed transaction in base64. Zcash, and Bitcoin when
+        /// `sign_btc_transaction_batch` completes the transaction.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tx_bytes_base64: Option<String>,
     },
     WithdrawBtcDetail {
         cost_nbtc: U128,

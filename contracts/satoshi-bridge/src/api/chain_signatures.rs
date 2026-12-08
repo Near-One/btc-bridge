@@ -46,6 +46,10 @@ impl Contract {
     /// refunded if unused. With the 1 PGas limit per transaction that allows
     /// up to 31 inputs per call.
     ///
+    /// When the batch completes the transaction, `signed_btc_transaction`
+    /// carries it in `tx_bytes_base64` on every chain, not in the `tx_bytes`
+    /// array that `sign_btc_transaction` emits on Bitcoin.
+    ///
     /// # Arguments
     ///
     /// * `btc_pending_sign_id` - Pending signature BTC transaction ID.

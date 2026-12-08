@@ -234,9 +234,10 @@ impl Contract {
     /// Events: one `btc_input_signature` per stored signature, and
     /// `signed_btc_transaction` when the transaction is complete. For a batch
     /// that completes the transaction, only `signed_btc_transaction` is
-    /// emitted: its witnesses carry every signature, and with one
-    /// `btc_input_signature` per input the receipt would exceed the protocol
-    /// limit on total log length (16 KiB) at about 15 inputs.
+    /// emitted, with the transaction in base64: its witnesses carry every
+    /// signature, and with one `btc_input_signature` per input the receipt
+    /// would exceed the protocol limit on total log length (16 KiB) at about
+    /// 24 inputs.
     fn internal_save_signatures(
         &mut self,
         account_id: &AccountId,
@@ -285,22 +286,22 @@ impl Contract {
         if is_all_signed {
             let tx_bytes_with_sign = psbt.extract_tx_bytes_with_sign();
 
-            // For ZCash chains, use base64 encoding to save space (1.33x vs 2x overhead for hex)
-            // ZCash transactions with Orchard bundles are larger and benefit from compact encoding
-            // For Bitcoin chains, keep hex encoding for backward compatibility
-
-            #[cfg(feature = "zcash")]
-            let tx_bytes_base64 = {
+            // Base64 takes 1.33 log bytes per transaction byte. A JSON number
+            // array takes about 3.4, which exceeds the protocol limit on total
+            // log length per receipt (16 KiB) at about 31 Bitcoin inputs; with
+            // base64 the limit is about 80 inputs. `sign_btc_transaction` on
+            // Bitcoin keeps the array, the format existing indexers parse.
+            let (tx_bytes, tx_bytes_base64) = if is_batch || cfg!(feature = "zcash") {
                 use near_sdk::base64::{engine::general_purpose::STANDARD, Engine};
-                STANDARD.encode(&tx_bytes_with_sign)
+                (None, Some(STANDARD.encode(&tx_bytes_with_sign)))
+            } else {
+                (Some(&tx_bytes_with_sign), None)
             };
 
             Event::SignedBtcTransaction {
                 account_id,
                 tx_id: btc_pending_sign_id.clone(),
-                #[cfg(not(feature = "zcash"))]
-                tx_bytes: &tx_bytes_with_sign,
-                #[cfg(feature = "zcash")]
+                tx_bytes,
                 tx_bytes_base64,
             }
             .emit();

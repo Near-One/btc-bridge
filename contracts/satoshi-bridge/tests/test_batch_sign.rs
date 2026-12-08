@@ -1,20 +1,17 @@
 mod setup;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 
-use bitcoin::{Amount, OutPoint, TxOut};
+use bitcoin::{OutPoint, TxOut};
+use near_sdk::json_types::Base64VecU8;
 use near_sdk::serde_json::json;
 use near_sdk::NearToken;
 use near_workspaces::result::ExecutionFinalResult;
+use near_workspaces::Account;
 use satoshi_bridge::network::{Address, Chain};
 use satoshi_bridge::{BTCPendingInfo, DepositMsg, TokenReceiverMessage};
 use setup::*;
-
-#[cfg(feature = "zcash")]
-const CHAIN: &str = "ZcashTestnet";
-#[cfg(not(feature = "zcash"))]
-const CHAIN: &str = "BitcoinMainnet";
 
 #[cfg(feature = "zcash")]
 const TARGET_ADDRESS: &str = "tmD67UTsZ4iBbhCae4D43k1x8fhFNhwd4Jn";
@@ -28,18 +25,23 @@ const BLOCKHASH: &str = "0000000000000c3f818b0b6374c609dd8e548a0a9e61065e942cd46
 const DEPOSIT_AMOUNT: u64 = 100_000;
 const TGAS: u64 = 1_000_000_000_000;
 
-/// Prepaid gas the relayer attaches to `sign_btc_transaction_batch` for
-/// `n` inputs. Tests use exactly this value so the formula stays valid.
+/// Prepaid gas the relayer attaches to `sign_btc_transaction_batch` for `n`
+/// inputs, as documented on the method. Tests use exactly this value so the
+/// formula stays valid.
 fn batch_prepaid_tgas(n: usize) -> u64 {
     60 + 30 * n as u64
 }
 
-fn get_chain() -> Chain {
+fn chain() -> Chain {
     if cfg!(feature = "zcash") {
         Chain::ZcashTestnet
     } else {
         Chain::BitcoinMainnet
     }
+}
+
+fn chain_name() -> String {
+    format!("{:?}", chain())
 }
 
 /// Covers the ZIP-317 minimum fee (5000 zats per logical action) on Zcash.
@@ -63,7 +65,7 @@ async fn dao_call(context: &Context, method: &str, args: near_sdk::serde_json::V
 async fn setup_context(
     worker: &near_workspaces::Worker<near_workspaces::network::Sandbox>,
 ) -> Context {
-    let context = Context::new(worker, Some(CHAIN.to_string())).await;
+    let context = Context::new(worker, Some(chain_name())).await;
     dao_call(
         &context,
         "update_config",
@@ -74,9 +76,7 @@ async fn setup_context(
     )
     .await;
     check!(context.storage_deposit("nbtc", "bridge"));
-    if cfg!(feature = "zcash") {
-        check!(context.storage_deposit("nbtc", "alice"));
-    }
+    check!(context.storage_deposit("nbtc", "alice"));
     context
 }
 
@@ -190,37 +190,33 @@ async fn withdraw_with(
     new_ids.pop().unwrap()
 }
 
-fn script_pubkey(addr: &str) -> bitcoin::ScriptBuf {
-    Address::parse(addr, get_chain())
-        .unwrap()
-        .script_pubkey()
-        .unwrap()
-}
-
-/// Withdraw all of `inputs` for alice to a transparent address and return
-/// the pending sign id.
-async fn withdraw(context: &Context, inputs: Vec<OutPoint>) -> String {
+/// Withdraw all of `inputs` for alice to a transparent address, with the
+/// withdraw fee split over `change_outputs` change outputs. Returns the
+/// pending sign id.
+async fn withdraw(context: &Context, inputs: Vec<OutPoint>, change_outputs: u64) -> String {
     let config = context.get_bridge_config().await.unwrap();
     let change_address = context.get_change_address().await.unwrap();
     let total_in = DEPOSIT_AMOUNT * inputs.len() as u64;
     let gas_fee = btc_gas_fee(inputs.len());
-    let withdraw_amount = u128::from(total_in);
-    let withdraw_fee = config.withdraw_bridge_fee.get_fee(withdraw_amount) as u64;
+    let withdraw_fee = config.withdraw_bridge_fee.get_fee(u128::from(total_in)) as u64;
+    let mut output = vec![generate_tx_out(
+        total_in - gas_fee - withdraw_fee,
+        TARGET_ADDRESS,
+        chain(),
+    )];
+    for _ in 0..change_outputs {
+        output.push(generate_tx_out(
+            withdraw_fee / change_outputs,
+            &change_address,
+            chain(),
+        ));
+    }
     withdraw_with(
         context,
-        withdraw_amount,
+        u128::from(total_in - withdraw_fee % change_outputs),
         TARGET_ADDRESS,
         inputs,
-        vec![
-            TxOut {
-                value: Amount::from_sat(total_in - gas_fee - withdraw_fee),
-                script_pubkey: script_pubkey(TARGET_ADDRESS),
-            },
-            TxOut {
-                value: Amount::from_sat(withdraw_fee),
-                script_pubkey: script_pubkey(change_address.as_str()),
-            },
-        ],
+        output,
         None,
     )
     .await
@@ -228,7 +224,7 @@ async fn withdraw(context: &Context, inputs: Vec<OutPoint>) -> String {
 
 async fn new_withdrawal(context: &Context, n: usize, salt: usize) -> String {
     let inputs = deposit_utxos(context, n, salt).await;
-    withdraw(context, inputs).await
+    withdraw(context, inputs, 1).await
 }
 
 async fn pending_info(context: &Context, id: &str) -> BTCPendingInfo {
@@ -246,6 +242,57 @@ fn signed_indexes(info: &BTCPendingInfo) -> Vec<usize> {
         .enumerate()
         .filter_map(|(i, s)| s.as_ref().map(|_| i))
         .collect()
+}
+
+fn is_event(log: &str, event: &str) -> bool {
+    log.contains(&format!("\"event\":\"{event}\""))
+}
+
+/// Checks the `signed_btc_transaction` event of `outcome`: the transaction is
+/// in `tx_bytes_base64` when a batch completed it or on Zcash, otherwise in
+/// the `tx_bytes` array; it decodes to the stored signed transaction; and the
+/// logs of its receipt fit the protocol limit. Returns the event's log length.
+async fn assert_signed_event(
+    context: &Context,
+    id: &str,
+    outcome: &ExecutionFinalResult,
+    batch: bool,
+) -> usize {
+    let receipt = outcome
+        .receipt_outcomes()
+        .iter()
+        .find(|r| r.logs.iter().any(|l| is_event(l, "signed_btc_transaction")))
+        .expect("no signed_btc_transaction event");
+    let receipt_log_len: usize = receipt.logs.iter().map(String::len).sum();
+    assert!(
+        receipt_log_len <= 16_384,
+        "receipt logs {receipt_log_len} B"
+    );
+    let log = receipt
+        .logs
+        .iter()
+        .find(|l| is_event(l, "signed_btc_transaction"))
+        .unwrap();
+    let event: near_sdk::serde_json::Value =
+        near_sdk::serde_json::from_str(log.strip_prefix("EVENT_JSON:").unwrap()).unwrap();
+    let data = &event["data"][0];
+    assert_eq!(data["tx_id"], id);
+    let (field, other) = if batch || cfg!(feature = "zcash") {
+        ("tx_bytes_base64", "tx_bytes")
+    } else {
+        ("tx_bytes", "tx_bytes_base64")
+    };
+    assert!(data.get(other).is_none(), "{data}");
+    let tx_bytes = if field == "tx_bytes" {
+        near_sdk::serde_json::from_value::<Vec<u8>>(data[field].clone()).unwrap()
+    } else {
+        near_sdk::serde_json::from_value::<Base64VecU8>(data[field].clone())
+            .unwrap()
+            .0
+    };
+    let info = pending_info(context, id).await;
+    assert_eq!(Some(tx_bytes), info.tx_bytes_with_sign);
+    log.len()
 }
 
 /// `s` of the mock MPC signature for this payload and path (see the mock's
@@ -278,7 +325,7 @@ fn signed_tx_input_signatures(tx_bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
 /// signed transaction.
 #[cfg(feature = "zcash")]
 fn signed_tx_input_signatures(tx_bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let tx = satoshi_bridge::WrappedTransaction::decode(tx_bytes, &get_chain()).unwrap();
+    let tx = satoshi_bridge::WrappedTransaction::decode(tx_bytes, &chain()).unwrap();
     tx.inner_tx
         .transparent_bundle()
         .unwrap()
@@ -304,16 +351,18 @@ fn signed_tx_input_signatures(tx_bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
 /// it also checks that input `i` of the final transaction carries signature
 /// `i` and a public key whose address is the input's deposit address.
 async fn assert_signatures_match_inputs(context: &Context, id: &str) {
-    let info = pending_info(context, id).await;
-    let psbt = info.get_psbt();
-    for (i, signature) in info.signatures.iter().enumerate() {
-        if let Some(signature) = signature {
-            let expected = mock_signature_s(&psbt.get_hash_to_sign(i), &info.vutxos[i].get_path());
-            assert_eq!(
-                signature.s.scalar, expected,
-                "signature {i} is not for input {i}"
-            );
-        }
+    check_signatures(&pending_info(context, id).await);
+}
+
+fn check_signatures(info: &BTCPendingInfo) {
+    let signed = signed_indexes(info);
+    let hashes = info.get_psbt().get_hashes_to_sign(&signed);
+    for (&i, hash) in signed.iter().zip(&hashes) {
+        assert_eq!(
+            info.signatures[i].as_ref().unwrap().s.scalar,
+            mock_signature_s(hash, &info.vutxos[i].get_path()),
+            "signature {i} is not for input {i}"
+        );
     }
 
     let Some(tx_bytes) = &info.tx_bytes_with_sign else {
@@ -330,7 +379,7 @@ async fn assert_signatures_match_inputs(context: &Context, id: &str) {
             "input {i} of the signed transaction carries another signature"
         );
         let address = Address::from_pubkey(
-            get_chain(),
+            chain(),
             bitcoin::PublicKey::from_slice(&public_key).unwrap(),
         )
         .unwrap()
@@ -345,33 +394,30 @@ async fn assert_signatures_match_inputs(context: &Context, id: &str) {
 
 async fn sign_batch_with_deposit(
     context: &Context,
-    caller: &str,
+    caller: &Account,
     id: &str,
     indexes: Vec<usize>,
     deposit: NearToken,
 ) -> ExecutionFinalResult {
-    let indexes_len = std::cmp::max(indexes.len(), 1);
-    context
-        .get_account_by_name(caller)
+    let gas = near_workspaces::types::Gas::from_tgas(batch_prepaid_tgas(indexes.len().max(1)));
+    caller
         .call(context.bridge_contract.id(), "sign_btc_transaction_batch")
         .args_json(json!({
             "btc_pending_sign_id": id,
             "sign_indexes": indexes,
             "key_version": 0,
         }))
-        .gas(near_workspaces::types::Gas::from_tgas(batch_prepaid_tgas(
-            indexes_len,
-        )))
+        .gas(gas)
         .deposit(deposit)
         .transact()
         .await
         .unwrap()
 }
 
-/// Attaches one yoctoNEAR per requested index, as the relayer does.
+/// Signs as the relayer, attaching one yoctoNEAR per requested index.
 async fn sign_batch(context: &Context, id: &str, indexes: Vec<usize>) -> ExecutionFinalResult {
     let deposit = NearToken::from_yoctonear(indexes.len() as u128);
-    sign_batch_with_deposit(context, "relayer", id, indexes, deposit).await
+    sign_batch_with_deposit(context, &context.relayer, id, indexes, deposit).await
 }
 
 fn failure_text(outcome: &ExecutionFinalResult) -> String {
@@ -397,11 +443,7 @@ fn assert_err(outcome: &ExecutionFinalResult, msg: &str) {
 }
 
 fn count_logs(outcome: &ExecutionFinalResult, event: &str) -> usize {
-    outcome
-        .logs()
-        .iter()
-        .filter(|l| l.contains(&format!("\"event\":\"{event}\"")))
-        .count()
+    outcome.logs().iter().filter(|l| is_event(l, event)).count()
 }
 
 // ---------------------------------------------------------------------------
@@ -429,8 +471,7 @@ fn collect_gas(report: &mut GasReport, outcome: &ExecutionFinalResult, bridge: &
     for r in receipts.iter().skip(1) {
         if r.executor_id.as_str() == bridge
             && r.logs.iter().any(|l| {
-                l.contains("\"event\":\"btc_input_signature\"")
-                    || l.contains("\"event\":\"signed_btc_transaction\"")
+                is_event(l, "btc_input_signature") || is_event(l, "signed_btc_transaction")
             })
         {
             report.callback_tgas.push(tgas(r.gas_burnt));
@@ -445,25 +486,32 @@ fn sum(v: &[f64]) -> f64 {
 
 fn print_report(label: &str, n: usize, r: &GasReport) {
     println!(
-        "GAS {CHAIN} {label} N={n}: sign_calls={} sum_sign_call={:.2} Tgas [first={:.2} last={:.2}] \
+        "GAS {} {label} N={n}: sign_calls={} sum_sign_call={:.2} Tgas [first={:.2} last={:.2}] \
          callbacks={} sum_callback={:.2} Tgas [min={:.2} max={:.2}] tx_total_sum={:.2} Tgas",
+        chain_name(),
         r.sign_call_tgas.len(),
         sum(&r.sign_call_tgas),
         r.sign_call_tgas.first().copied().unwrap_or_default(),
         r.sign_call_tgas.last().copied().unwrap_or_default(),
         r.callback_tgas.len(),
         sum(&r.callback_tgas),
-        r.callback_tgas.iter().copied().fold(f64::INFINITY, f64::min),
+        r.callback_tgas
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min),
         r.callback_tgas.iter().copied().fold(0.0, f64::max),
         sum(&r.tx_total_tgas),
     );
 }
 
-fn assert_fully_signed(infos: &HashMap<String, BTCPendingInfo>, id: &str) {
-    let info = infos.get(id).unwrap();
+/// Checks that the transaction is fully signed, moved to pending verify, and
+/// that every signature belongs to its own input.
+async fn assert_complete(context: &Context, id: &str) {
+    let info = pending_info(context, id).await;
     assert!(info.signatures.iter().all(Option::is_some));
     assert!(info.tx_bytes_with_sign.is_some());
     info.assert_pending_verify();
+    check_signatures(&info);
     println!(
         "signed tx: {} inputs, {} bytes",
         info.signatures.len(),
@@ -481,16 +529,20 @@ async fn test_gas_sign_single() {
     for (salt, n) in [1usize, 6, 14, 23].into_iter().enumerate() {
         let id = new_withdrawal(&context, n, salt + 1).await;
         let mut report = GasReport::default();
+        let mut last = None;
         for i in 0..n {
             let outcome = context
                 .sign_btc_transaction("relayer", &id, i, 0)
                 .await
                 .unwrap();
             collect_gas(&mut report, &outcome, &bridge);
+            last = Some(outcome);
         }
         print_report("single", n, &report);
-        assert_fully_signed(&context.get_btc_pending_infos_paged().await.unwrap(), &id);
-        assert_signatures_match_inputs(&context, &id).await;
+        assert_complete(&context, &id).await;
+        // The single path keeps its event format (the array on Bitcoin).
+        let log_len = assert_signed_event(&context, &id, &last.unwrap(), false).await;
+        println!("signed_btc_transaction log (single path): {log_len} bytes");
     }
 }
 
@@ -512,15 +564,8 @@ async fn test_gas_sign_batch() {
         assert_eq!(report.callback_tgas.len(), 1);
         assert_eq!(count_logs(&outcome, "btc_input_signature"), 0);
         assert_eq!(count_logs(&outcome, "signed_btc_transaction"), 1);
-        assert_fully_signed(&context.get_btc_pending_infos_paged().await.unwrap(), &id);
-        assert_signatures_match_inputs(&context, &id).await;
-        // Protocol limit on total log length per receipt: 16384 bytes.
-        let log_len: usize = outcome
-            .logs()
-            .iter()
-            .filter(|l| l.contains("\"event\":\"signed_btc_transaction\""))
-            .map(|l| l.len())
-            .sum();
+        assert_complete(&context, &id).await;
+        let log_len = assert_signed_event(&context, &id, &outcome, true).await;
         println!("signed_btc_transaction log: {log_len} bytes");
     }
 }
@@ -563,7 +608,7 @@ async fn test_batch_sign_partial_then_complete() {
     // Index 0 is already signed, so only 1 and 3 are requested: 2 yoctoNEAR is enough.
     let outcome = sign_batch_with_deposit(
         &context,
-        "relayer",
+        &context.relayer,
         &id,
         vec![3, 0, 1],
         NearToken::from_yoctonear(2),
@@ -573,9 +618,7 @@ async fn test_batch_sign_partial_then_complete() {
     assert_eq!(count_logs(&outcome, "btc_input_signature"), 0);
     assert_eq!(count_logs(&outcome, "signed_btc_transaction"), 1);
     assert!(outcome.json::<bool>().unwrap());
-    let infos = context.get_btc_pending_infos_paged().await.unwrap();
-    assert_fully_signed(&infos, &id);
-    assert_signatures_match_inputs(&context, &id).await;
+    assert_complete(&context, &id).await;
     let alice = context.get_account("alice").await.unwrap().unwrap();
     assert!(alice.btc_pending_sign_ids.is_empty());
     assert!(alice.btc_pending_verify_list.contains(&id));
@@ -609,18 +652,15 @@ async fn test_batch_sign_mixed_with_single() {
     // Duplicates are ignored and index 1 is skipped: 2 inputs to sign.
     let outcome = sign_batch_with_deposit(
         &context,
-        "relayer",
+        &context.relayer,
         &mixed_id,
         vec![0, 1, 2, 2, 0],
         NearToken::from_yoctonear(2),
     )
     .await;
     assert_ok(&outcome);
-    let infos = context.get_btc_pending_infos_paged().await.unwrap();
-    assert_fully_signed(&infos, &single_id);
-    assert_fully_signed(&infos, &mixed_id);
-    assert_signatures_match_inputs(&context, &single_id).await;
-    assert_signatures_match_inputs(&context, &mixed_id).await;
+    assert_complete(&context, &single_id).await;
+    assert_complete(&context, &mixed_id).await;
 }
 
 #[tokio::test]
@@ -632,7 +672,7 @@ async fn test_batch_sign_rejects_bad_requests() {
     // One yoctoNEAR short.
     let outcome = sign_batch_with_deposit(
         &context,
-        "relayer",
+        &context.relayer,
         &id,
         vec![0, 1, 2],
         NearToken::from_yoctonear(2),
@@ -642,7 +682,7 @@ async fn test_batch_sign_rejects_bad_requests() {
 
     let outcome = sign_batch_with_deposit(
         &context,
-        "relayer",
+        &context.relayer,
         &id,
         vec![0],
         NearToken::from_yoctonear(0),
@@ -662,18 +702,14 @@ async fn test_batch_sign_rejects_bad_requests() {
 
     // A caller without the trusted relayer role.
     let unauthorized = worker.dev_create_account().await.unwrap();
-    let outcome = unauthorized
-        .call(context.bridge_contract.id(), "sign_btc_transaction_batch")
-        .args_json(json!({
-            "btc_pending_sign_id": id,
-            "sign_indexes": [1, 2],
-            "key_version": 0,
-        }))
-        .gas(near_workspaces::types::Gas::from_tgas(300))
-        .deposit(NearToken::from_yoctonear(2))
-        .transact()
-        .await
-        .unwrap();
+    let outcome = sign_batch_with_deposit(
+        &context,
+        &unauthorized,
+        &id,
+        vec![1, 2],
+        NearToken::from_yoctonear(2),
+    )
+    .await;
     assert_err(&outcome, "Relayer is not active");
 
     // Nothing above changed the signatures.
@@ -694,8 +730,7 @@ async fn test_batch_sign_non_sequential_indexes() {
     assert_signatures_match_inputs(&context, &id).await;
 
     assert_ok(&sign_batch(&context, &id, vec![1]).await);
-    assert_fully_signed(&context.get_btc_pending_infos_paged().await.unwrap(), &id);
-    assert_signatures_match_inputs(&context, &id).await;
+    assert_complete(&context, &id).await;
 }
 
 /// A failed MPC request does not affect the other inputs of the batch: their
@@ -734,8 +769,7 @@ async fn test_batch_sign_skips_failed_mpc_result() {
     // Only input 2 was still unsigned, so it got the whole 4 yoctoNEAR.
     assert_eq!(mpc_deposits(&outcome), vec![4]);
     assert!(outcome.json::<bool>().unwrap());
-    assert_fully_signed(&context.get_btc_pending_infos_paged().await.unwrap(), &id);
-    assert_signatures_match_inputs(&context, &id).await;
+    assert_complete(&context, &id).await;
 }
 
 /// The whole attached deposit goes to the MPC `sign` calls; the first call
@@ -748,7 +782,7 @@ async fn test_batch_sign_forwards_whole_deposit() {
 
     let outcome = sign_batch_with_deposit(
         &context,
-        "relayer",
+        &context.relayer,
         &id,
         vec![0, 1, 2],
         NearToken::from_yoctonear(8),
@@ -758,8 +792,38 @@ async fn test_batch_sign_forwards_whole_deposit() {
     let mut deposits = mpc_deposits(&outcome);
     deposits.sort_unstable();
     assert_eq!(deposits, vec![2, 2, 4]);
-    assert_fully_signed(&context.get_btc_pending_infos_paged().await.unwrap(), &id);
-    assert_signatures_match_inputs(&context, &id).await;
+    assert_complete(&context, &id).await;
+}
+
+/// A transaction well past the 31-input limit of the JSON-array event:
+/// 75 inputs and 11 outputs (the most change outputs the config allows),
+/// signed in three batches of at most 31 inputs. The completing batch logs
+/// the transaction in base64, which fits the 16 KiB log limit.
+#[tokio::test]
+async fn test_batch_sign_large_transaction() {
+    const INPUTS: usize = 75;
+    const CHANGE_OUTPUTS: u64 = 10;
+    let worker = near_workspaces::sandbox().await.unwrap();
+    let context = setup_context(&worker).await;
+    dao_call(
+        &context,
+        "update_config",
+        json!({ "update": { "max_withdrawal_input_number": 100 } }),
+    )
+    .await;
+
+    let inputs = deposit_utxos(&context, INPUTS, 1).await;
+    let id = withdraw(&context, inputs, CHANGE_OUTPUTS).await;
+
+    for chunk in [(0..31).collect::<Vec<_>>(), (31..62).collect()] {
+        assert_ok(&sign_batch(&context, &id, chunk).await);
+    }
+    let outcome = sign_batch(&context, &id, (62..INPUTS).collect()).await;
+    assert_ok(&outcome);
+    assert_eq!(count_logs(&outcome, "btc_input_signature"), 0);
+    let log_len = assert_signed_event(&context, &id, &outcome, true).await;
+    println!("{INPUTS} inputs, 11 outputs: signed_btc_transaction log {log_len} bytes");
+    assert_complete(&context, &id).await;
 }
 
 /// The batch method shares the `sign_btc_transaction` pause switch.
@@ -775,8 +839,7 @@ async fn test_batch_sign_paused_with_single() {
 
     check!(context.bridge_pa_unpause_feature("root", "sign_btc_transaction"));
     assert_ok(&sign_batch(&context, &id, vec![0, 1]).await);
-    assert_fully_signed(&context.get_btc_pending_infos_paged().await.unwrap(), &id);
-    assert_signatures_match_inputs(&context, &id).await;
+    assert_complete(&context, &id).await;
 }
 
 /// Batch signing of Zcash withdrawals to an Orchard address: the PSBT carries
@@ -805,10 +868,11 @@ async fn test_gas_sign_batch_orchard() {
             u128::from(ORCHARD_AMOUNT + gas_fee + WITHDRAW_FEE),
             &recipient_ua,
             inputs,
-            vec![TxOut {
-                value: Amount::from_sat(DEPOSIT_AMOUNT * n as u64 - ORCHARD_AMOUNT - gas_fee),
-                script_pubkey: script_pubkey(change_address.as_str()),
-            }],
+            vec![generate_tx_out(
+                DEPOSIT_AMOUNT * n as u64 - ORCHARD_AMOUNT - gas_fee,
+                &change_address,
+                chain(),
+            )],
             Some(ChainSpecificData {
                 orchard_bundle_bytes: hex::decode(&bundle_hex).unwrap().into(),
                 expiry_height: 10000,
@@ -820,7 +884,6 @@ async fn test_gas_sign_batch_orchard() {
         collect_gas(&mut report, &outcome, &bridge);
         print_report("batch-orchard", n, &report);
         assert_eq!(count_logs(&outcome, "signed_btc_transaction"), 1);
-        assert_fully_signed(&context.get_btc_pending_infos_paged().await.unwrap(), &id);
-        assert_signatures_match_inputs(&context, &id).await;
+        assert_complete(&context, &id).await;
     }
 }
