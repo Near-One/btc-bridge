@@ -169,8 +169,8 @@ impl Contract {
     ///
     /// Only an original Withdraw in the pending sign stage can be force canceled. Once all its
     /// inputs are signed it can be broadcast, so it must be canceled with `cancel_withdraw`.
-    /// The Withdraw must have been created, and its last signature requested, more than
-    /// `max_btc_tx_pending_sec` ago, so that no MPC signature for it can still arrive.
+    /// No signature may ever have been requested for it, so that no MPC signature for it can
+    /// exist.
     ///
     /// # Arguments
     ///

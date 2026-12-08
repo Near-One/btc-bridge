@@ -90,14 +90,11 @@ impl Contract {
         // Once every input is signed the transaction can be broadcast, so its
         // UTXOs must only be released by a confirmed (cancel) transaction.
         btc_pending_info.assert_withdraw_original_pending_sign_tx();
-        // A signature requested shortly before is public in the MPC receipt
-        // even if its callback fails, so wait until none can still arrive.
-        let now = nano_to_sec(env::block_timestamp());
-        let max_btc_tx_pending_sec = self.internal_config().max_btc_tx_pending_sec;
+        // An MPC signature is public in the MPC receipt even if its callback
+        // fails, so only a withdraw that was never sent for signing is safe.
         require!(
-            now - btc_pending_info.create_time_sec > max_btc_tx_pending_sec
-                && now - btc_pending_info.last_sign_time_sec > max_btc_tx_pending_sec,
-            "Withdraw is not stuck yet"
+            btc_pending_info.last_sign_time_sec == 0,
+            "Signature already requested"
         );
 
         let btc_pending_info = self.internal_remove_btc_pending_info(btc_pending_sign_id);
