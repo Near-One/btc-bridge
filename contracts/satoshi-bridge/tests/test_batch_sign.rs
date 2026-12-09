@@ -248,16 +248,10 @@ fn is_event(log: &str, event: &str) -> bool {
     log.contains(&format!("\"event\":\"{event}\""))
 }
 
-/// Checks the `signed_btc_transaction` event of `outcome`: the transaction is
-/// in `tx_bytes_base64` when a batch completed it or on Zcash, otherwise in
-/// the `tx_bytes` array; it decodes to the stored signed transaction; and the
-/// logs of its receipt fit the protocol limit. Returns the event's log length.
-async fn assert_signed_event(
-    context: &Context,
-    id: &str,
-    outcome: &ExecutionFinalResult,
-    batch: bool,
-) -> usize {
+/// Checks the `signed_btc_transaction` event of `outcome`: its
+/// `tx_bytes_base64` decodes to the stored signed transaction, and the logs of
+/// its receipt fit the protocol limit. Returns the event's log length.
+async fn assert_signed_event(context: &Context, id: &str, outcome: &ExecutionFinalResult) -> usize {
     let receipt = outcome
         .receipt_outcomes()
         .iter()
@@ -277,19 +271,10 @@ async fn assert_signed_event(
         near_sdk::serde_json::from_str(log.strip_prefix("EVENT_JSON:").unwrap()).unwrap();
     let data = &event["data"][0];
     assert_eq!(data["tx_id"], id);
-    let (field, other) = if batch || cfg!(feature = "zcash") {
-        ("tx_bytes_base64", "tx_bytes")
-    } else {
-        ("tx_bytes", "tx_bytes_base64")
-    };
-    assert!(data.get(other).is_none(), "{data}");
-    let tx_bytes = if field == "tx_bytes" {
-        near_sdk::serde_json::from_value::<Vec<u8>>(data[field].clone()).unwrap()
-    } else {
-        near_sdk::serde_json::from_value::<Base64VecU8>(data[field].clone())
-            .unwrap()
-            .0
-    };
+    assert!(data.get("tx_bytes").is_none(), "{data}");
+    let tx_bytes = near_sdk::serde_json::from_value::<Base64VecU8>(data["tx_bytes_base64"].clone())
+        .unwrap()
+        .0;
     let info = pending_info(context, id).await;
     assert_eq!(Some(tx_bytes), info.tx_bytes_with_sign);
     log.len()
@@ -540,8 +525,7 @@ async fn test_gas_sign_single() {
         }
         print_report("single", n, &report);
         assert_complete(&context, &id).await;
-        // The single path keeps its event format (the array on Bitcoin).
-        let log_len = assert_signed_event(&context, &id, &last.unwrap(), false).await;
+        let log_len = assert_signed_event(&context, &id, &last.unwrap()).await;
         println!("signed_btc_transaction log (single path): {log_len} bytes");
     }
 }
@@ -565,7 +549,7 @@ async fn test_gas_sign_batch() {
         assert_eq!(count_logs(&outcome, "btc_input_signature"), 0);
         assert_eq!(count_logs(&outcome, "signed_btc_transaction"), 1);
         assert_complete(&context, &id).await;
-        let log_len = assert_signed_event(&context, &id, &outcome, true).await;
+        let log_len = assert_signed_event(&context, &id, &outcome).await;
         println!("signed_btc_transaction log: {log_len} bytes");
     }
 }
@@ -821,7 +805,7 @@ async fn test_batch_sign_large_transaction() {
     let outcome = sign_batch(&context, &id, (62..INPUTS).collect()).await;
     assert_ok(&outcome);
     assert_eq!(count_logs(&outcome, "btc_input_signature"), 0);
-    let log_len = assert_signed_event(&context, &id, &outcome, true).await;
+    let log_len = assert_signed_event(&context, &id, &outcome).await;
     println!("{INPUTS} inputs, 11 outputs: signed_btc_transaction log {log_len} bytes");
     assert_complete(&context, &id).await;
 }
