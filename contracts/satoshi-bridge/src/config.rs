@@ -116,9 +116,6 @@ pub struct Config {
     // Timelock for refunds where the refund address comes from the request caller
     // (`deposit_msg.refund_address` was None). Must be >= `refund_timelock_sec`. 0 disables the delay.
     pub unsafe_refund_timelock_sec: u64,
-    // Confirmations required to verify a bridge-signed transaction (withdraw, active UTXO
-    // management, refund) that has no RBF or cancel alternatives.
-    pub own_tx_confirmations: u8,
     #[cfg(feature = "zcash")]
     pub expiry_height_gap: u32,
 }
@@ -174,10 +171,6 @@ impl Config {
         require!(
             self.refund_timelock_sec <= self.unsafe_refund_timelock_sec,
             "refund_timelock_sec must be <= unsafe_refund_timelock_sec"
-        );
-        require!(
-            (1..=100).contains(&self.own_tx_confirmations),
-            "Invalid own_tx_confirmations"
         );
         require!(
             self.min_deposit_amount > self.deposit_bridge_fee.fee_min,
@@ -268,6 +261,15 @@ impl Config {
             .map_or(0, |(_, confirmations)| *confirmations)
     }
 
+    pub fn min_tier_confirmations(&self) -> u64 {
+        self.confirmations_strategy
+            .values()
+            .min()
+            .copied()
+            .map(u64::from)
+            .unwrap_or_else(|| env::panic_str("confirmations_strategy is empty"))
+    }
+
     pub fn max_tier_confirmations(&self) -> u8 {
         self.confirmations_strategy
             .values()
@@ -325,7 +327,6 @@ pub struct ConfigUpdate {
     pub unhealthy_utxo_amount: Option<u64>,
     pub refund_timelock_sec: Option<u64>,
     pub unsafe_refund_timelock_sec: Option<u64>,
-    pub own_tx_confirmations: Option<u8>,
 }
 
 impl ConfigUpdate {
@@ -362,7 +363,6 @@ impl ConfigUpdate {
         set_if_some!(unhealthy_utxo_amount);
         set_if_some!(refund_timelock_sec);
         set_if_some!(unsafe_refund_timelock_sec);
-        set_if_some!(own_tx_confirmations);
 
         config.assert_valid();
     }
@@ -410,7 +410,7 @@ impl Contract {
         let confirmations = if has_alternative_txs {
             config.get_confirmations(btc_pending_info.actual_received_amount)
         } else {
-            u64::from(config.own_tx_confirmations)
+            config.min_tier_confirmations()
         };
         confirmations + self.relayer_delta(&env::predecessor_account_id())
     }
@@ -709,6 +709,11 @@ mod tests {
         })
     }
 
+    fn set_two_tiers(contract: &mut Contract) {
+        contract.internal_mut_config().confirmations_strategy =
+            HashMap::from([("100000".to_string(), 2), ("10000000".to_string(), 6)]);
+    }
+
     fn required_confirmations(contract: &Contract, tx_id: &str) -> u64 {
         let tx_id = tx_id.to_string();
         let btc_pending_info = contract.internal_unwrap_btc_pending_info(&tx_id);
@@ -717,19 +722,21 @@ mod tests {
     }
 
     #[test]
-    fn test_own_tx_without_alternatives_uses_own_tx_confirmations() {
+    fn test_own_tx_without_alternatives_uses_min_tier_confirmations() {
         let mut unit_env = init_unit_env();
+        set_two_tiers(&mut unit_env.contract);
         insert_pending_info(&mut unit_env.contract, "original", original_state());
 
         assert_eq!(
             required_confirmations(&unit_env.contract, "original"),
-            1 + 1
+            2 + 1
         );
     }
 
     #[test]
     fn test_own_tx_with_rbf_uses_confirmations_strategy() {
         let mut unit_env = init_unit_env();
+        set_two_tiers(&mut unit_env.contract);
         insert_pending_info(&mut unit_env.contract, "original", original_state());
         insert_pending_info(
             &mut unit_env.contract,
@@ -747,14 +754,15 @@ mod tests {
 
         assert_eq!(
             required_confirmations(&unit_env.contract, "original"),
-            2 + 1
+            6 + 1
         );
-        assert_eq!(required_confirmations(&unit_env.contract, "rbf"), 2 + 1);
+        assert_eq!(required_confirmations(&unit_env.contract, "rbf"), 6 + 1);
     }
 
     #[test]
     fn test_own_tx_from_whitelisted_relayer_has_no_delta() {
         let mut unit_env = init_unit_env();
+        set_two_tiers(&mut unit_env.contract);
         insert_pending_info(&mut unit_env.contract, "original", original_state());
         unit_env
             .contract
@@ -762,7 +770,7 @@ mod tests {
             .relayer_white_list
             .insert(owner_id());
 
-        assert_eq!(required_confirmations(&unit_env.contract, "original"), 1);
+        assert_eq!(required_confirmations(&unit_env.contract, "original"), 2);
     }
 
     #[test]
@@ -794,14 +802,5 @@ mod tests {
         unit_env
             .contract
             .assert_no_new_alternative_txs(&"original".to_string(), true);
-    }
-
-    #[test]
-    #[should_panic(expected = "Invalid own_tx_confirmations")]
-    fn test_config_rejects_zero_own_tx_confirmations() {
-        let mut unit_env = init_unit_env();
-        let update: ConfigUpdate =
-            serde_json::from_str(r#"{ "own_tx_confirmations": 0 }"#).unwrap();
-        update.apply(unit_env.contract.internal_mut_config());
     }
 }

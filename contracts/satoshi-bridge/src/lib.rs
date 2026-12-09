@@ -168,7 +168,6 @@ pub enum VersionedContractData {
     V5(ContractDataV5),
     V6(ContractDataV6),
     V7(ContractDataV7),
-    V8(ContractDataV8),
     Current(ContractData),
 }
 

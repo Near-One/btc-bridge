@@ -213,7 +213,6 @@ impl Context {
                     "max_pending_sign_txs": 1,
                     "refund_timelock_sec": DEFAULT_REFUND_TIMELOCK_SEC,
                     "unsafe_refund_timelock_sec": DEFAULT_UNSAFE_REFUND_TIMELOCK_SEC,
-                    "own_tx_confirmations": 1,
                     "expiry_height_gap": 5000,
                 }
             }))
@@ -1309,7 +1308,6 @@ impl UpgradeContext {
                     "unhealthy_utxo_amount": 1000,
                     "refund_timelock_sec": DEFAULT_REFUND_TIMELOCK_SEC,
                     "unsafe_refund_timelock_sec": DEFAULT_UNSAFE_REFUND_TIMELOCK_SEC,
-                    "own_tx_confirmations": 1,
                     "expiry_height_gap": 1000,
                 }
             }))

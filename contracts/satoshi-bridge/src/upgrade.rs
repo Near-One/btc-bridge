@@ -17,7 +17,6 @@ impl Contract {
             VersionedContractData::V5(data) => VersionedContractData::Current(data.into()),
             VersionedContractData::V6(data) => VersionedContractData::Current(data.into()),
             VersionedContractData::V7(data) => VersionedContractData::Current(data.into()),
-            VersionedContractData::V8(data) => VersionedContractData::Current(data.into()),
             VersionedContractData::Current(data) => VersionedContractData::Current(data),
         };
         contract
