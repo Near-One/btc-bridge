@@ -164,6 +164,35 @@ impl Contract {
         );
     }
 
+    /// Cancel a Withdraw that is stuck before signing and make the UTXOs it reserved available
+    /// again.
+    ///
+    /// Only an original Withdraw in the pending sign stage can be force canceled. Once all its
+    /// inputs are signed it can be broadcast, so it must be canceled with `cancel_withdraw`.
+    /// No signature may ever have been requested for it, so that no MPC signature for it can
+    /// exist.
+    ///
+    /// # Arguments
+    ///
+    /// * `btc_pending_sign_id` - Pending sign ID of the Withdraw.
+    /// * `refund` - `true` returns the whole transferred nBTC, withdraw fee included, to the user
+    ///   (lost & found if the transfer fails). `false` keeps it as protocol fee.
+    ///
+    /// # Returns
+    ///
+    /// bool - Whether the refund transfer was successful; `true` if `refund` is `false`.
+    #[payable]
+    #[access_control_any(roles(Role::DAO, Role::Operator))]
+    #[pause(except(roles(Role::DAO)))]
+    pub fn force_cancel_withdraw(
+        &mut self,
+        btc_pending_sign_id: String,
+        refund: bool,
+    ) -> PromiseOrValue<bool> {
+        assert_one_yocto();
+        self.internal_force_cancel_withdraw(&btc_pending_sign_id, refund)
+    }
+
     /// The number of UTXOs in a Withdraw transaction is managed through outputs that are all change addresses.
     ///
     /// # Arguments

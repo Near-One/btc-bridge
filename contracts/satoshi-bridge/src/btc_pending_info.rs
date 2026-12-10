@@ -202,6 +202,13 @@ impl BTCPendingInfo {
         }
     }
 
+    pub fn assert_withdraw_original_pending_sign_tx(&self) {
+        match self.state.borrow() {
+            PendingInfoState::WithdrawOriginal(state) => state.assert_pending_sign(),
+            _ => env::panic_str("Not withdraw original tx"),
+        }
+    }
+
     pub fn get_max_gas_fee(&self) -> u128 {
         match self.state.borrow() {
             PendingInfoState::WithdrawOriginal(state) => state.max_gas_fee,

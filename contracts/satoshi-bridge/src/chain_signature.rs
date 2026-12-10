@@ -97,6 +97,11 @@ impl Contract {
         );
         let payload = btc_pending_info.get_psbt().get_hash_to_sign(sign_index);
         let path = btc_pending_info.vutxos[sign_index].get_path();
+        let account_id = btc_pending_info.account_id.clone();
+        // Also stamped on request: `force_cancel_withdraw` relies on it to know
+        // that no MPC signature for this transaction can still arrive.
+        self.internal_unwrap_mut_btc_pending_info(&btc_pending_sign_id)
+            .last_sign_time_sec = nano_to_sec(env::block_timestamp());
         self.sign_promise(SignRequest {
             payload,
             path,
@@ -105,11 +110,7 @@ impl Contract {
         .then(
             Self::ext(env::current_account_id())
                 .with_static_gas(GAS_FOR_SIGN_BTC_TRANSACTION_CALL_BACK)
-                .sign_btc_transaction_callback(
-                    btc_pending_info.account_id.clone(),
-                    btc_pending_sign_id,
-                    sign_index,
-                ),
+                .sign_btc_transaction_callback(account_id, btc_pending_sign_id, sign_index),
         )
     }
 
