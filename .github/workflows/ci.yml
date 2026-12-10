@@ -34,6 +34,11 @@ jobs:
           key: lint
 
       - name: Run lint
+        # clippy compiles near-workspaces' build script, which downloads the
+        # sandbox binary unless NEAR_SANDBOX_BIN_PATH is set; lint never runs
+        # the sandbox, so skip the download (it fails on the 2x runner)
+        env:
+          NEAR_SANDBOX_BIN_PATH: /nonexistent
         run: make lint
 
   test:
