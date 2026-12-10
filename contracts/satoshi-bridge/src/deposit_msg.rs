@@ -1,30 +1,22 @@
+use near_sdk::serde::{de, Deserialize, Deserializer};
 use near_sdk::BoundedString;
 
 use crate::{
     env, is_structure_equal, near, serde_json, AccountId, Contract, Event, Gas, Value, U128,
 };
 
-/// Maximum length, in UTF-8 bytes, of each free-form text field of a `DepositMsg`:
-/// `extra_msg`, `safe_deposit.msg`, `post_actions[].msg` and `post_actions[].memo`.
-///
-/// The deposit flow parses and forwards these fields in callbacks and cross-contract
-/// calls with a fixed gas budget (`verify_*_deposit_callback`, `nbtc.mint`,
-/// `nbtc.safe_mint`). Without a bound, a large field can make one of those calls run
-/// out of gas after the deposit is already verified. The bound is checked when the
-/// arguments are deserialized, so an oversized message fails before any state changes.
-pub const MAX_DEPOSIT_MSG_LEN: usize = 4096;
-
-/// Maximum length, in UTF-8 bytes, of `DepositMsg.refund_address`. It is far above the
-/// longest Bitcoin or Zcash address the bridge accepts.
+// Limits keep the deposit callbacks within gas and keep `LogDepositAddress` and
+// `RefundRequested` under NEAR's 16 KiB log limit (`test_largest_deposit_msg_fits_in_logs`).
+pub const MAX_SAFE_DEPOSIT_MSG_LEN: usize = 1024;
+pub const MAX_POST_ACTION_MSG_LEN: usize = 256;
+pub const MAX_POST_ACTION_MEMO_LEN: usize = 128;
+pub const MAX_EXTRA_MSG_LEN: usize = 128;
 pub const MAX_REFUND_ADDRESS_LEN: usize = 512;
+pub const MAX_POST_ACTIONS_NUM: usize = 2;
 
-/// Free-form text field of a `DepositMsg`, bounded by [`MAX_DEPOSIT_MSG_LEN`].
-pub type DepositMsgText = BoundedString<MAX_DEPOSIT_MSG_LEN>;
+pub type ExtraMsg = BoundedString<MAX_EXTRA_MSG_LEN>;
+pub type RefundAddress = BoundedString<MAX_REFUND_ADDRESS_LEN>;
 
-/// Refund address field of a `DepositMsg`, bounded by [`MAX_REFUND_ADDRESS_LEN`].
-pub type RefundAddressText = BoundedString<MAX_REFUND_ADDRESS_LEN>;
-
-const MAX_POST_ACTIONS_NUM: usize = 2;
 const MAX_TOTAL_POST_ACTIONS_GAS: Gas = Gas::from_tgas(130);
 const MAX_PER_POST_ACTIONS_GAS: Gas = Gas::from_tgas(100);
 const MIN_PER_POST_ACTIONS_GAS: Gas = Gas::from_tgas(30);
@@ -35,24 +27,28 @@ pub struct DepositMsg {
     // The NEAR account receiving nBTC.
     pub recipient_id: AccountId,
     // Parameters for executing ft_transfer_call after successful nBTC minting.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_post_actions"
+    )]
     pub post_actions: Option<Vec<PostAction>>,
     // Used to support other dApps extending based on verify_deposit_v2.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub extra_msg: Option<DepositMsgText>,
+    pub extra_msg: Option<ExtraMsg>,
     // Replacment for the legacy post_actions to support safer cross-contract calls.
     // If this field is present, the legacy post_actions field must be None
     #[serde(skip_serializing_if = "Option::is_none")]
     pub safe_deposit: Option<SafeDepositMsg>,
     // BTC address for refund if deposit is never finalized.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub refund_address: Option<RefundAddressText>,
+    pub refund_address: Option<RefundAddress>,
 }
 
 #[near(serializers = [json])]
 #[derive(Clone, Default)]
 pub struct SafeDepositMsg {
-    pub msg: DepositMsgText,
+    pub msg: BoundedString<MAX_SAFE_DEPOSIT_MSG_LEN>,
     // TODO: add relayer fee support in the future.
 }
 
@@ -62,10 +58,48 @@ pub struct PostAction {
     pub receiver_id: AccountId,
     pub amount: U128,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub memo: Option<DepositMsgText>,
-    pub msg: DepositMsgText,
+    pub memo: Option<BoundedString<MAX_POST_ACTION_MEMO_LEN>>,
+    pub msg: BoundedString<MAX_POST_ACTION_MSG_LEN>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gas: Option<Gas>,
+}
+
+// `BoundedVec` does not deserialize from JSON.
+fn deserialize_post_actions<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<PostAction>>, D::Error> {
+    struct PostActions(Vec<PostAction>);
+
+    impl<'de> Deserialize<'de> for PostActions {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            deserializer
+                .deserialize_seq(PostActionsVisitor)
+                .map(PostActions)
+        }
+    }
+
+    struct PostActionsVisitor;
+
+    impl<'de> de::Visitor<'de> for PostActionsVisitor {
+        type Value = Vec<PostAction>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            write!(f, "at most {MAX_POST_ACTIONS_NUM} post actions")
+        }
+
+        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut post_actions = Vec::new();
+            while let Some(post_action) = seq.next_element()? {
+                if post_actions.len() == MAX_POST_ACTIONS_NUM {
+                    return Err(de::Error::invalid_length(post_actions.len() + 1, &self));
+                }
+                post_actions.push(post_action);
+            }
+            Ok(post_actions)
+        }
+    }
+
+    Ok(Option::<PostActions>::deserialize(deserializer)?.map(|post_actions| post_actions.0))
 }
 
 pub fn get_deposit_path(deposit_msg: &DepositMsg) -> String {
@@ -217,9 +251,9 @@ impl Contract {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::event_log;
     use near_sdk::serde_json::json;
 
-    /// `DepositMsg` as it was before its text fields were bounded.
     #[near(serializers = [json])]
     struct UnboundedDepositMsg {
         recipient_id: AccountId,
@@ -249,12 +283,11 @@ mod tests {
         gas: Option<Gas>,
     }
 
-    /// Each bounded field of a `DepositMsg`, as a JSON pointer, with its bound.
     const BOUNDED_FIELDS: [(&str, usize); 5] = [
-        ("/extra_msg", MAX_DEPOSIT_MSG_LEN),
-        ("/safe_deposit/msg", MAX_DEPOSIT_MSG_LEN),
-        ("/post_actions/0/msg", MAX_DEPOSIT_MSG_LEN),
-        ("/post_actions/0/memo", MAX_DEPOSIT_MSG_LEN),
+        ("/extra_msg", MAX_EXTRA_MSG_LEN),
+        ("/safe_deposit/msg", MAX_SAFE_DEPOSIT_MSG_LEN),
+        ("/post_actions/0/msg", MAX_POST_ACTION_MSG_LEN),
+        ("/post_actions/0/memo", MAX_POST_ACTION_MEMO_LEN),
         ("/refund_address", MAX_REFUND_ADDRESS_LEN),
     ];
 
@@ -280,7 +313,6 @@ mod tests {
         value
     }
 
-    /// Parses `value` the way `#[near]` parses method arguments: from a byte slice.
     fn parse(value: &Value) -> Result<DepositMsg, serde_json::Error> {
         serde_json::from_slice(&serde_json::to_vec(value).unwrap())
     }
@@ -306,8 +338,94 @@ mod tests {
         }
     }
 
-    /// The deposit address is derived from the JSON serialization of `DepositMsg`, so
-    /// bounding its fields must not change that serialization.
+    #[test]
+    fn test_deposit_msg_post_actions_count() {
+        let post_action = deposit_msg_value()["post_actions"][0].clone();
+        let with_post_actions = |n: usize| {
+            let mut value = deposit_msg_value();
+            value["post_actions"] = Value::Array(vec![post_action.clone(); n]);
+            parse(&value)
+        };
+
+        let parsed = with_post_actions(MAX_POST_ACTIONS_NUM).unwrap();
+        assert_eq!(parsed.post_actions.unwrap().len(), MAX_POST_ACTIONS_NUM);
+
+        let err = with_post_actions(MAX_POST_ACTIONS_NUM + 1).err().unwrap();
+        assert!(
+            err.to_string().contains(&format!(
+                "expected at most {MAX_POST_ACTIONS_NUM} post actions"
+            )),
+            "unexpected error {err}"
+        );
+
+        let mut value = deposit_msg_value();
+        value.as_object_mut().unwrap().remove("post_actions");
+        assert!(parse(&value).unwrap().post_actions.is_none());
+        value["post_actions"] = Value::Null;
+        assert!(parse(&value).unwrap().post_actions.is_none());
+    }
+
+    const MAX_TOTAL_LOG_LEN: usize = 16_384;
+
+    // JSON escapes each control character to 6 bytes.
+    fn escaped_text<const MAX: usize>(len: usize) -> BoundedString<MAX> {
+        "\u{1}".repeat(len).parse().unwrap()
+    }
+
+    fn largest_deposit_msg(with_post_actions: bool) -> DepositMsg {
+        let post_action = PostAction {
+            receiver_id: "f".repeat(64).parse().unwrap(),
+            amount: U128(u128::MAX),
+            memo: Some(escaped_text(MAX_POST_ACTION_MEMO_LEN)),
+            msg: escaped_text(MAX_POST_ACTION_MSG_LEN),
+            gas: Some(Gas::from_gas(u64::MAX)),
+        };
+        DepositMsg {
+            recipient_id: "f".repeat(64).parse().unwrap(),
+            post_actions: with_post_actions.then(|| vec![post_action; MAX_POST_ACTIONS_NUM]),
+            extra_msg: Some(escaped_text(MAX_EXTRA_MSG_LEN)),
+            safe_deposit: Some(SafeDepositMsg {
+                msg: escaped_text(MAX_SAFE_DEPOSIT_MSG_LEN),
+            }),
+            refund_address: None,
+        }
+    }
+
+    #[test]
+    fn test_largest_deposit_msg_fits_in_logs() {
+        let deposit_msg = DepositMsg {
+            refund_address: Some("a".repeat(MAX_REFUND_ADDRESS_LEN).parse().unwrap()),
+            ..largest_deposit_msg(true)
+        };
+        let refund_requested = event_log(&Event::RefundRequested {
+            deposit_msg: deposit_msg.clone(),
+            utxo_storage_key: format!("{}@{}", "f".repeat(64), u32::MAX),
+            amount: U128(u128::MAX),
+            refund_address: "a".repeat(MAX_REFUND_ADDRESS_LEN),
+            gas_fee: U128(u128::MAX),
+        });
+        let log_deposit_address = event_log(&Event::LogDepositAddress {
+            deposit_msg,
+            path: "f".repeat(64),
+            deposit_address: "a".repeat(128),
+        });
+        for log in [refund_requested, log_deposit_address] {
+            assert!(log.len() <= MAX_TOTAL_LOG_LEN, "log is {} bytes", log.len());
+        }
+    }
+
+    #[test]
+    fn test_get_user_deposit_address_with_largest_deposit_msg() {
+        let mut contract = crate::unit::init_unit_env().contract;
+        contract.internal_mut_config().chain_signatures_root_public_key = Some(
+            "secp256k1:4NfTiv3UsGahebgTaHyD9vF8KYKMBnfd6kh94mK6xv8fGBiJB8TBtFMP5WWXz6B89Ac1fbpzPwAvoyQebemHFwx3"
+                .parse()
+                .unwrap(),
+        );
+        // Zcash rejects post actions.
+        contract.get_user_deposit_address(largest_deposit_msg(!cfg!(feature = "zcash")));
+    }
+
     #[test]
     fn test_deposit_path_is_unchanged() {
         let mut minimal = deposit_msg_value();

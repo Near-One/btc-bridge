@@ -118,6 +118,10 @@ impl Event<'_> {
 }
 
 pub(crate) fn emit_event<T: ?Sized + Serialize>(data: &T) {
+    log!("{}", event_log(data));
+}
+
+pub(crate) fn event_log<T: ?Sized + Serialize>(data: &T) -> String {
     let result = json!(data);
     let event_json = json!({
         "standard": EVENT_STANDARD,
@@ -126,5 +130,5 @@ pub(crate) fn emit_event<T: ?Sized + Serialize>(data: &T) {
         "data": [result["data"]]
     })
     .to_string();
-    log!("EVENT_JSON:{}", event_json);
+    format!("EVENT_JSON:{event_json}")
 }
