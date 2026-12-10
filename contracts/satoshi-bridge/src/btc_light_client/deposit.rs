@@ -102,7 +102,7 @@ impl Contract {
                 .verify_safe_deposit_callback(
                     recipient_id,
                     deposit_amount.into(),
-                    deposit_msg.msg,
+                    deposit_msg.msg.into_inner(),
                     pending_utxo_info,
                     confirmations_delta,
                 ),

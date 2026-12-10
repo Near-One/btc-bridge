@@ -52,7 +52,7 @@ getrandom = { version = "0.2.12", features = ["custom"] }
 [dev-dependencies]
 crypto-shared = { git = "https://github.com/near/mpc_old", rev = "0afee9004a1b1c3386940e60c28cff7cf1b5978c" }
 near-sdk = { workspace = true, features = ["unit-testing"] }
-near-workspaces = { version = "0.22", features = ["unstable"] }
+near-workspaces = { version = "0.24", features = ["unstable"] }
 tokio = { version = "1.12.0", features = ["full"] }
 # Must match the `rand_core` major version used by `orchard`.
 rand = "0.10"

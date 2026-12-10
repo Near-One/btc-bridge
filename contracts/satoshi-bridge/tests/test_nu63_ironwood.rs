@@ -21,7 +21,7 @@ async fn deposit_for_alice(context: &Context, amount: u64) -> (String, String) {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -149,8 +149,8 @@ async fn test_ironwood_shielded_refund() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(recipient_ua.clone()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(recipient_ua.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())

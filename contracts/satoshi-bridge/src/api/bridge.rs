@@ -325,7 +325,7 @@ impl Contract {
     pub fn request_refund(
         &mut self,
         deposit_msg: DepositMsg,
-        refund_address: String,
+        refund_address: RefundAddress,
         tx_bytes: DepositTxProof,
         vout: usize,
         proof: TxInclusionProof,
@@ -341,7 +341,7 @@ impl Contract {
         }
         self.internal_request_refund(
             deposit_msg,
-            refund_address,
+            refund_address.into_inner(),
             tx_bytes,
             vout,
             proof,

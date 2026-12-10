@@ -22,7 +22,7 @@ const TARGET_ADDRESS: &str = "1PAGsaT5vDz6hjzvuenSw33hWzESTR3ZHQ";
 
 fn chain_safe_deposit() -> Option<satoshi_bridge::SafeDepositMsg> {
     if cfg!(feature = "zcash") {
-        Some(satoshi_bridge::SafeDepositMsg { msg: String::new() })
+        Some(satoshi_bridge::SafeDepositMsg::default())
     } else {
         None
     }
@@ -1060,7 +1060,7 @@ async fn test_one_click() {
                 receiver_id: context.get_account_by_name("dapp").sdk_id(),
                 amount: 5000.into(),
                 memo: None,
-                msg: "".to_string(),
+                msg: Default::default(),
                 gas: Some(Gas::from_tgas(100)),
             }]),
             extra_msg: None,
@@ -1119,7 +1119,7 @@ async fn test_one_click() {
                 receiver_id: context.get_account_by_name("dapp").sdk_id(),
                 amount: 5000.into(),
                 memo: None,
-                msg: "".to_string(),
+                msg: Default::default(),
                 gas: Some(Gas::from_tgas(100)),
             }]),
             extra_msg: None,
@@ -1175,7 +1175,7 @@ async fn test_one_click() {
                 receiver_id: context.get_account_by_name("dapp").sdk_id(),
                 amount: 5000.into(),
                 memo: None,
-                msg: "".to_string(),
+                msg: Default::default(),
                 gas: Some(Gas::from_tgas(101)),
             }]),
             extra_msg: None,
@@ -1232,14 +1232,14 @@ async fn test_one_click() {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(100)),
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(40)),
                 },
             ]),
@@ -1297,21 +1297,21 @@ async fn test_one_click() {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: None,
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: None,
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: None,
                 },
             ]),
@@ -1319,46 +1319,14 @@ async fn test_one_click() {
             safe_deposit: None,
             refund_address: None,
         };
-        let alice_btc_deposit_address = context
-            .get_user_deposit_address(deposit_msg.clone())
+        let err = context
+            .bridge_contract
+            .call("get_user_deposit_address")
+            .args_json(near_sdk::serde_json::json!({ "deposit_msg": deposit_msg }))
+            .view()
             .await
-            .unwrap();
-        check!(printr "alice 50000" context.verify_deposit_v2(
-            "relayer",
-            deposit_msg,
-            generate_transaction_bytes(
-                vec![(
-                    "c6774e76452c36bba6c357653f620a4364fc063ba021e2acf6049f8d9e6b1234",
-                    1,
-                    None,
-                ),],
-                vec![
-                    ("1MgiBKohM2poApYamQadp21vJrNyh5T19G", 90000),
-                    (alice_btc_deposit_address.as_str(), 50000),
-                ],
-            ),
-            1,
-            proof_json("0000000000000c3f818b0b6374c609dd8e548a0a9e61065e942cd466c426e00d".to_string(), 1, vec![])
-        ));
-
-        times += 1;
-        assert_eq!(
-            context.ft_balance_of("relayer").await.unwrap().0,
-            1000 * times
-        );
-        assert_eq!(
-            context
-                .get_metadata()
-                .await
-                .unwrap()
-                .cur_available_protocol_fee,
-            9000 * times
-        );
-        assert_eq!(context.ft_balance_of("dapp").await.unwrap().0, 0);
-        assert_eq!(
-            context.ft_balance_of("alice").await.unwrap().0,
-            (50000 - 10000) * times
-        );
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("expected at most 2 post actions"));
     }
     {
         // amount > current deposit
@@ -1368,7 +1336,7 @@ async fn test_one_click() {
                 receiver_id: context.get_account_by_name("dapp").sdk_id(),
                 amount: 500000.into(),
                 memo: None,
-                msg: "".to_string(),
+                msg: Default::default(),
                 gas: None,
             }]),
             extra_msg: None,
@@ -1425,14 +1393,14 @@ async fn test_one_click() {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 20000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(50)),
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 20000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(30)),
                 },
             ]),
@@ -1491,14 +1459,14 @@ async fn test_one_click() {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 20000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(100)),
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 20000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(30)),
                 },
             ]),
@@ -3133,7 +3101,7 @@ async fn test_safe_verify_deposit_v2() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -3176,7 +3144,7 @@ async fn test_safe_verify_deposit_v2_refunds_surplus() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -3261,7 +3229,7 @@ async fn test_verify_deposit_rejects_coinbase_tx() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let safe_deposit_address = context
@@ -3459,7 +3427,7 @@ async fn test_safe_verify_deposit_unregistered_recipient_releases_utxo() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
         refund_address: None,
     };
@@ -3552,110 +3520,22 @@ async fn test_safe_verify_deposit_unregistered_recipient_releases_utxo() {
 async fn test_verify_deposit_post_action_to_bridge_is_rejected() {
     let worker = near_workspaces::sandbox().await.unwrap();
     let context = Context::new(&worker, Some(CHAIN.to_string())).await;
-    let config = context.get_bridge_config().await.unwrap();
-    let withdraw_change_address = context.get_change_address().await.unwrap();
 
-    // Seed the bridge with a single 200_000 UTXO via bob's regular deposit.
-    let bob_deposit_msg = DepositMsg {
-        recipient_id: context.get_account_by_name("bob").sdk_id(),
-        post_actions: None,
-        extra_msg: None,
-        safe_deposit: None,
-        refund_address: None,
-    };
-    let bob_addr = context
-        .get_user_deposit_address(bob_deposit_msg.clone())
-        .await
-        .unwrap();
-    const SEED_UTXO_AMOUNT: u128 = 200_000;
-    check!(context.verify_deposit_v2(
-        "relayer",
-        bob_deposit_msg,
-        generate_transaction_bytes(
-            vec![(
-                "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
-                0,
-                None,
-            )],
-            vec![
-                (bob_addr.as_str(), SEED_UTXO_AMOUNT as u64),
-                (TARGET_ADDRESS, 90_000),
-            ],
-        ),
-        0,
-        proof_json(
-            "0000000000000c3f818b0b6374c609dd8e548a0a9e61065e942cd466c426e00d".to_string(),
-            1,
-            vec![]
-        )
-    ));
-
-    let seed_utxo_keys = context
-        .get_utxos_paged()
-        .await
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect::<Vec<String>>();
-    assert_eq!(seed_utxo_keys.len(), 1);
-    let seed_utxo = seed_utxo_keys[0].split('@').collect::<Vec<_>>();
-
-    // Whitelist the bridge as a post_action receiver.
     check!(
         context.extend_post_action_receiver_id_white_list(vec![context
             .get_account_by_name("bridge")
             .sdk_id()])
     );
 
-    // Build the Withdraw PSBT for the post_action. Numbers:
-    //   post_action amount       = 80_000  (>= min_withdraw_amount 70_000)
-    //   withdraw_fee             = 50_000  (fee_min)
-    //   btc_gas_fee              = 10_000  (== min_btc_gas_fee)
-    //   user output (to target)  = amount - withdraw_fee - gas_fee = 20_000
-    //   change (back to bridge)  = seed - (amount - withdraw_fee)  = 170_000
-    let post_action_amount: u128 = 80_000;
-    let withdraw_fee = config.withdraw_bridge_fee.get_fee(post_action_amount);
-    assert_eq!(withdraw_fee, 50_000);
-    let btc_gas_fee: u64 = 10_000;
-    let user_output_value = post_action_amount as u64 - withdraw_fee as u64 - btc_gas_fee;
-    let change_value = SEED_UTXO_AMOUNT as u64 - (post_action_amount as u64 - withdraw_fee as u64);
-
-    let withdraw_msg = TokenReceiverMessage::Withdraw {
-        target_btc_address: TARGET_ADDRESS.to_string(),
-        input: vec![OutPoint {
-            txid: seed_utxo[0].parse().unwrap(),
-            vout: seed_utxo[1].parse().unwrap(),
-        }],
-        output: vec![
-            TxOut {
-                value: Amount::from_sat(user_output_value),
-                script_pubkey: Address::parse(TARGET_ADDRESS, get_chain())
-                    .expect("Invalid btc address")
-                    .script_pubkey()
-                    .expect("Failed to get script pubkey"),
-            },
-            TxOut {
-                value: Amount::from_sat(change_value),
-                script_pubkey: Address::parse(withdraw_change_address.as_str(), get_chain())
-                    .expect("Invalid btc address")
-                    .script_pubkey()
-                    .expect("Failed to get script pubkey"),
-            },
-        ],
-        max_gas_fee: None,
-        chain_specific_data: None,
-    };
-
-    // alice's deposit with a post_action that transfers to the bridge with
-    // the Withdraw message — this is the "init transfer" step.
+    // A Withdraw message is longer than MAX_POST_ACTION_MSG_LEN, so use a short one.
     const ALICE_DEPOSIT_AMOUNT: u128 = 100_000;
     let alice_deposit_msg = DepositMsg {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: Some(vec![PostAction {
             receiver_id: context.get_account_by_name("bridge").sdk_id(),
-            amount: post_action_amount.into(),
+            amount: 80_000.into(),
             memo: None,
-            msg: near_sdk::serde_json::to_string(&withdraw_msg).unwrap(),
+            msg: "{}".parse().unwrap(),
             gas: Some(Gas::from_tgas(100)),
         }]),
         extra_msg: None,
@@ -3667,9 +3547,8 @@ async fn test_verify_deposit_post_action_to_bridge_is_rejected() {
         .get_user_deposit_address(alice_deposit_msg.clone())
         .await
         .unwrap();
-    check!(
-        printr "verify_deposit_v2 with init-withdraw post_action"
-        context.verify_deposit_v2(
+    let outcome = context
+        .verify_deposit_v2(
             "relayer",
             alice_deposit_msg,
             generate_transaction_bytes(
@@ -3684,28 +3563,26 @@ async fn test_verify_deposit_post_action_to_bridge_is_rejected() {
                 ],
             ),
             0,
-            proof_json("0000000000000c3f818b0b6374c609dd8e548a0a9e61065e942cd466c426e00d".to_string(), 1, vec![])
+            proof_json(
+                "0000000000000c3f818b0b6374c609dd8e548a0a9e61065e942cd466c426e00d".to_string(),
+                1,
+                vec![],
+            ),
         )
-    );
+        .await
+        .unwrap();
+    assert!(outcome.is_success() && outcome.receipt_failures().is_empty());
+    assert!(outcome
+        .logs()
+        .iter()
+        .any(|log| log.contains("cannot be the bridge itself")));
 
-    // The post_action was rejected by check_deposit_msg, so the deposit
-    // completes normally: alice gets the full mint, no transfer to bridge.
+    // The post_action was rejected, so alice gets the full mint.
     assert_eq!(
         context.ft_balance_of("alice").await.unwrap().0,
         ALICE_DEPOSIT_AMOUNT,
     );
     assert_eq!(context.ft_balance_of("bridge").await.unwrap().0, 0);
-
-    // The seed UTXO is still available (nothing was withdrawn), and alice's
-    // new UTXO was added alongside it.
-    let utxos = context.get_utxos_paged().await.unwrap();
-    assert_eq!(utxos.len(), 2);
-    assert!(
-        utxos.contains_key(&seed_utxo_keys[0]),
-        "seed UTXO must remain available — no withdraw was initiated"
-    );
-
-    // No pending BTC withdraw was created.
     assert!(context
         .get_btc_pending_infos_paged()
         .await
@@ -3740,7 +3617,7 @@ async fn test_safe_verify_deposit_to_bridge_recipient_is_rejected() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
         refund_address: None,
     };
@@ -3902,11 +3779,11 @@ async fn test_zcash_rejects_post_actions() {
             receiver_id: context.get_account_by_name("dapp").sdk_id(),
             amount: 5000.into(),
             memo: None,
-            msg: "".to_string(),
+            msg: Default::default(),
             gas: None,
         }]),
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -3966,7 +3843,7 @@ async fn test_zcash_deposit_without_safe_deposit_is_handled_as_safe() {
         .unwrap();
     let safe_deposit_address = context
         .get_user_deposit_address(DepositMsg {
-            safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+            safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
             ..deposit_msg.clone()
         })
         .await

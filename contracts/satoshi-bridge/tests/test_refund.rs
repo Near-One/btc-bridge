@@ -37,7 +37,7 @@ async fn test_refund_basic_flow() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(refund_btc_address.to_string()),
+        refund_address: Some(refund_btc_address.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -205,7 +205,7 @@ async fn test_refund_reject() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -313,7 +313,7 @@ async fn test_refund_duplicate_request() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -375,7 +375,7 @@ async fn test_refund_then_deposit_fails() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -504,7 +504,7 @@ async fn test_refund_race_deposit_wins() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -588,7 +588,7 @@ async fn test_refund_after_deposit_fails() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -653,7 +653,7 @@ async fn test_refund_reject_then_deposit_succeeds() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -729,7 +729,7 @@ async fn test_refund_double_request_after_execute() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -811,7 +811,7 @@ async fn test_refund_spoofed_refund_address() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -838,7 +838,7 @@ async fn test_refund_spoofed_refund_address() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa".to_string()), // attacker's address
+        refund_address: Some("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa".parse().unwrap()), // attacker's address
     };
 
     // request_refund with spoofed deposit_msg — callback should panic
@@ -886,9 +886,9 @@ async fn test_refund_race_safe_deposit_wins() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -972,9 +972,9 @@ async fn test_refund_after_safe_deposit_fails() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -1037,9 +1037,9 @@ async fn test_refund_then_safe_deposit_fails() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -1174,7 +1174,7 @@ async fn test_refund_address_matches_deposit_msg() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -1269,7 +1269,7 @@ async fn test_refund_address_mismatch() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -1317,7 +1317,7 @@ async fn test_deposit_address_rejects_invalid_refund_address() {
             post_actions: None,
             extra_msg: None,
             safe_deposit: None,
-            refund_address: Some(refund_address.to_string()),
+            refund_address: Some(refund_address.parse().unwrap()),
         };
         let err = context
             .bridge_contract
@@ -1387,7 +1387,7 @@ async fn test_refund_operator_skips_timelock() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -1473,7 +1473,7 @@ async fn test_refund_execute_twice_same_tx() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(refund_btc_address.to_string()),
+        refund_address: Some(refund_btc_address.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1562,7 +1562,7 @@ async fn test_refund_execute_twice_different_account() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(refund_btc_address.to_string()),
+        refund_address: Some(refund_btc_address.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1659,7 +1659,7 @@ async fn test_request_refund_input_capacity() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1798,7 +1798,7 @@ async fn test_reject_refund_blocked_after_execute() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1887,8 +1887,10 @@ async fn test_refund_request_survives_reject_during_pending_safe_mint() {
         recipient_id: rejector.id().as_str().parse().unwrap(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: reject_msg }),
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
+            msg: reject_msg.parse().unwrap(),
+        }),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1995,7 +1997,7 @@ async fn test_refund_rejects_amount_below_min_change_amount() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -2057,7 +2059,7 @@ async fn test_below_min_deposit_can_be_refunded() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: None,
-        refund_address: Some(TARGET_ADDRESS.to_string()),
+        refund_address: Some(TARGET_ADDRESS.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())

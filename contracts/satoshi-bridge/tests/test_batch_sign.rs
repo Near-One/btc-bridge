@@ -87,9 +87,9 @@ fn alice_deposit_msg(context: &Context, extra_msg: String) -> DepositMsg {
     DepositMsg {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
-        extra_msg: Some(extra_msg),
+        extra_msg: Some(extra_msg.parse().unwrap()),
         safe_deposit: if cfg!(feature = "zcash") {
-            Some(satoshi_bridge::SafeDepositMsg { msg: String::new() })
+            Some(satoshi_bridge::SafeDepositMsg::default())
         } else {
             None
         },

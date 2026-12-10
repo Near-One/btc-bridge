@@ -157,7 +157,7 @@ impl Contract {
         }
         if let Some(msg_refund_address) = &deposit_msg.refund_address {
             require!(
-                msg_refund_address == &refund_address,
+                msg_refund_address.as_str() == refund_address,
                 "refund_address does not match deposit_msg.refund_address"
             );
         }
