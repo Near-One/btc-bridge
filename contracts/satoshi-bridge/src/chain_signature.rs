@@ -293,6 +293,8 @@ impl Contract {
             Event::SignedBtcTransaction {
                 account_id,
                 tx_id: btc_pending_sign_id.clone(),
+                #[cfg(not(feature = "zcash"))]
+                tx_bytes: None,
                 tx_bytes_base64: STANDARD.encode(&tx_bytes_with_sign),
             }
             .emit();

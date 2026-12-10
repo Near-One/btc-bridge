@@ -50,6 +50,12 @@ pub enum Event<'a> {
     SignedBtcTransaction {
         account_id: &'a AccountId,
         tx_id: String,
+        /// Deprecated, use `tx_bytes_base64`. Always `None`, so never logged:
+        /// as a JSON number array it exceeds the 16 KiB log limit per receipt
+        /// at about 31 inputs.
+        #[cfg(not(feature = "zcash"))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tx_bytes: Option<&'a Vec<u8>>,
         /// The signed transaction in base64.
         tx_bytes_base64: String,
     },
