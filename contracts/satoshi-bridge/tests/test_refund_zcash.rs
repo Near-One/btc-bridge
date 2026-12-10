@@ -61,8 +61,8 @@ async fn deposit_and_request_refund(
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(refund_address.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(refund_address.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -131,8 +131,8 @@ async fn test_zcash_refund_shielded_to_unified_address() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(recipient_ua.clone()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(recipient_ua.parse().unwrap()),
     };
 
     let deposit_address = context
@@ -652,7 +652,7 @@ async fn test_zcash_refund_no_refund_address() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -689,8 +689,8 @@ async fn test_zcash_refund_duplicate_request() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -740,8 +740,8 @@ async fn test_zcash_refund_then_deposit_fails() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -842,8 +842,8 @@ async fn test_zcash_refund_race_deposit_wins() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -897,8 +897,8 @@ async fn test_zcash_refund_after_deposit_fails() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -948,8 +948,8 @@ async fn test_zcash_refund_reject_then_deposit_succeeds() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1002,8 +1002,8 @@ async fn test_zcash_refund_double_request_after_execute() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1064,8 +1064,8 @@ async fn test_zcash_refund_spoofed_refund_address() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(real_deposit_msg.clone())
@@ -1085,8 +1085,8 @@ async fn test_zcash_refund_spoofed_refund_address() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some("tmEgW8c44RQQfft9FHXnqGp8XEcQQSRcUXD".to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some("tmEgW8c44RQQfft9FHXnqGp8XEcQQSRcUXD".parse().unwrap()),
     };
 
     check!(
@@ -1122,9 +1122,9 @@ async fn test_zcash_refund_race_safe_deposit_wins() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1179,9 +1179,9 @@ async fn test_zcash_refund_after_safe_deposit_fails() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1232,9 +1232,9 @@ async fn test_zcash_refund_then_safe_deposit_fails() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1333,8 +1333,8 @@ async fn test_zcash_refund_address_matches_deposit_msg() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1366,7 +1366,7 @@ async fn test_zcash_refund_address_none_in_deposit_msg() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -1399,8 +1399,8 @@ async fn test_zcash_refund_address_mismatch() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())
@@ -1444,8 +1444,8 @@ async fn test_zcash_refund_operator_skips_timelock() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(ZEC_REFUND_TADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(ZEC_REFUND_TADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())

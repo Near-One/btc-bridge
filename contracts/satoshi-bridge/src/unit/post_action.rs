@@ -269,21 +269,21 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: None
                     },
                     PostAction {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: None
                     },
                     PostAction {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: None
                     },
                 ]),
@@ -304,14 +304,14 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: None
                     },
                     PostAction {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: None
                     },
                 ]),
@@ -340,7 +340,7 @@ fn test_check_deposit_msg() {
                     receiver_id: burrowland_id(),
                     amount: U128(10),
                     memo: None,
-                    msg: String::new(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(200))
                 },]),
                 extra_msg: None,
@@ -360,14 +360,14 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: Some(Gas::from_tgas(50))
                     },
                     PostAction {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: Some(Gas::from_tgas(10))
                     },
                 ]),
@@ -388,14 +388,14 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: Some(Gas::from_tgas(50))
                     },
                     PostAction {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: Some(Gas::from_tgas(100))
                     },
                 ]),
@@ -416,14 +416,14 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: Some(Gas::from_tgas(50))
                     },
                     PostAction {
                         receiver_id: burrowland_id(),
                         amount: U128(100),
                         memo: None,
-                        msg: String::new(),
+                        msg: Default::default(),
                         gas: Some(Gas::from_tgas(50))
                     },
                 ]),
@@ -451,7 +451,7 @@ fn test_check_deposit_msg() {
                     receiver_id: burrowland_id(),
                     amount: U128(10),
                     memo: None,
-                    msg: "aa".to_string(),
+                    msg: "aa".parse().unwrap(),
                     gas: Some(Gas::from_tgas(50))
                 },]),
                 extra_msg: None,
@@ -470,7 +470,7 @@ fn test_check_deposit_msg() {
                     receiver_id: burrowland_id(),
                     amount: U128(10),
                     memo: None,
-                    msg: String::new(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(50))
                 },]),
                 extra_msg: None,
@@ -494,7 +494,7 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: "{\"Execute\":{\"actions\":[{\"IncreaseCollateral\":{\"token_id\":\"17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1\",\"max_amount\":\"1000000000000000000\"}}]}}".to_string(),
+                        msg: "{\"Execute\":{\"actions\":[{\"IncreaseCollateral\":{\"token_id\":\"17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1\",\"max_amount\":\"1000000000000000000\"}}]}}".parse().unwrap(),
                         gas: Some(Gas::from_tgas(50))
                     },
                 ]),
@@ -515,7 +515,7 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: "{\"Execute\":{\"actions\":[{\"IncreaseCollateral\":{\"token_id\":\"17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1\",\"amount\":\"1000000000000000000\"}}]}}".to_string(),
+                        msg: "{\"Execute\":{\"actions\":[{\"IncreaseCollateral\":{\"token_id\":\"17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1\",\"amount\":\"1000000000000000000\"}}]}}".parse().unwrap(),
                         gas: Some(Gas::from_tgas(50))
                     },
                 ]),
@@ -536,7 +536,7 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: "{\"Execute\":{\"actions\":[{\"IncreaseCollateral\":{\"token_id\":\"17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1\"}}]}}".to_string(),
+                        msg: "{\"Execute\":{\"actions\":[{\"IncreaseCollateral\":{\"token_id\":\"17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1\"}}]}}".parse().unwrap(),
                         gas: Some(Gas::from_tgas(50))
                     },
                 ]),
@@ -557,7 +557,7 @@ fn test_check_deposit_msg() {
                         receiver_id: burrowland_id(),
                         amount: U128(10),
                         memo: None,
-                        msg: "{\"Execute\":{\"actions\":[{\"IncreaseCollateral\":{\"token_id\":\"17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1\",\"amount\":\"1000000000000000000\",\"max_amount\":\"1000000000000000000\"}}]}}".to_string(),
+                        msg: "{\"Execute\":{\"actions\":[{\"IncreaseCollateral\":{\"token_id\":\"17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1\",\"amount\":\"1000000000000000000\",\"max_amount\":\"1000000000000000000\"}}]}}".parse().unwrap(),
                         gas: Some(Gas::from_tgas(50))
                     },
                 ]),

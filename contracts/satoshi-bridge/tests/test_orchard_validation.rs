@@ -31,7 +31,7 @@ async fn test_orchard_wrong_recipient() {
             recipient_id: context.get_account_by_name("alice").sdk_id(),
             post_actions: None,
             extra_msg: None,
-            safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+            safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
             refund_address: None,
         })
         .await
@@ -43,7 +43,7 @@ async fn test_orchard_wrong_recipient() {
             recipient_id: context.get_account_by_name("alice").sdk_id(),
             post_actions: None,
             extra_msg: None,
-            safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+            safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
             refund_address: None,
         },
         generate_transaction_bytes(
@@ -161,7 +161,7 @@ async fn test_orchard_missing_bundle() {
             recipient_id: context.get_account_by_name("alice").sdk_id(),
             post_actions: None,
             extra_msg: None,
-            safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+            safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
             refund_address: None,
         })
         .await
@@ -173,7 +173,7 @@ async fn test_orchard_missing_bundle() {
             recipient_id: context.get_account_by_name("alice").sdk_id(),
             post_actions: None,
             extra_msg: None,
-            safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+            safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
             refund_address: None,
         },
         generate_transaction_bytes(
@@ -261,7 +261,7 @@ async fn test_orchard_bundle_in_zcash_tx() {
             recipient_id: context.get_account_by_name("alice").sdk_id(),
             post_actions: None,
             extra_msg: None,
-            safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+            safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
             refund_address: None,
         })
         .await
@@ -273,7 +273,7 @@ async fn test_orchard_bundle_in_zcash_tx() {
             recipient_id: context.get_account_by_name("alice").sdk_id(),
             post_actions: None,
             extra_msg: None,
-            safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+            safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
             refund_address: None,
         },
         generate_transaction_bytes(

@@ -16,7 +16,7 @@ fn alice_deposit_msg(context: &Context) -> DepositMsg {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     }
 }
@@ -220,8 +220,8 @@ async fn refund_psbt_via_proof(compact: bool) -> String {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
-        refund_address: Some(REFUND_ADDR.to_string()),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
+        refund_address: Some(REFUND_ADDR.parse().unwrap()),
     };
     let deposit_address = context
         .get_user_deposit_address(deposit_msg.clone())

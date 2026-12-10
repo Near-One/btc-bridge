@@ -22,7 +22,7 @@ const TARGET_ADDRESS: &str = "1PAGsaT5vDz6hjzvuenSw33hWzESTR3ZHQ";
 
 fn chain_safe_deposit() -> Option<satoshi_bridge::SafeDepositMsg> {
     if cfg!(feature = "zcash") {
-        Some(satoshi_bridge::SafeDepositMsg { msg: String::new() })
+        Some(satoshi_bridge::SafeDepositMsg::default())
     } else {
         None
     }
@@ -1060,7 +1060,7 @@ async fn test_one_click() {
                 receiver_id: context.get_account_by_name("dapp").sdk_id(),
                 amount: 5000.into(),
                 memo: None,
-                msg: "".to_string(),
+                msg: Default::default(),
                 gas: Some(Gas::from_tgas(100)),
             }]),
             extra_msg: None,
@@ -1119,7 +1119,7 @@ async fn test_one_click() {
                 receiver_id: context.get_account_by_name("dapp").sdk_id(),
                 amount: 5000.into(),
                 memo: None,
-                msg: "".to_string(),
+                msg: Default::default(),
                 gas: Some(Gas::from_tgas(100)),
             }]),
             extra_msg: None,
@@ -1175,7 +1175,7 @@ async fn test_one_click() {
                 receiver_id: context.get_account_by_name("dapp").sdk_id(),
                 amount: 5000.into(),
                 memo: None,
-                msg: "".to_string(),
+                msg: Default::default(),
                 gas: Some(Gas::from_tgas(101)),
             }]),
             extra_msg: None,
@@ -1232,14 +1232,14 @@ async fn test_one_click() {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(100)),
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(40)),
                 },
             ]),
@@ -1297,21 +1297,21 @@ async fn test_one_click() {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: None,
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: None,
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 5000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: None,
                 },
             ]),
@@ -1368,7 +1368,7 @@ async fn test_one_click() {
                 receiver_id: context.get_account_by_name("dapp").sdk_id(),
                 amount: 500000.into(),
                 memo: None,
-                msg: "".to_string(),
+                msg: Default::default(),
                 gas: None,
             }]),
             extra_msg: None,
@@ -1425,14 +1425,14 @@ async fn test_one_click() {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 20000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(50)),
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 20000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(30)),
                 },
             ]),
@@ -1491,14 +1491,14 @@ async fn test_one_click() {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 20000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(100)),
                 },
                 PostAction {
                     receiver_id: context.get_account_by_name("dapp").sdk_id(),
                     amount: 20000.into(),
                     memo: None,
-                    msg: "".to_string(),
+                    msg: Default::default(),
                     gas: Some(Gas::from_tgas(30)),
                 },
             ]),
@@ -3133,7 +3133,7 @@ async fn test_safe_verify_deposit_v2() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -3176,7 +3176,7 @@ async fn test_safe_verify_deposit_v2_refunds_surplus() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -3261,7 +3261,7 @@ async fn test_verify_deposit_rejects_coinbase_tx() {
         recipient_id: context.get_account_by_name("alice").sdk_id(),
         post_actions: None,
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let safe_deposit_address = context
@@ -3459,7 +3459,7 @@ async fn test_safe_verify_deposit_unregistered_recipient_releases_utxo() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
         refund_address: None,
     };
@@ -3655,7 +3655,10 @@ async fn test_verify_deposit_post_action_to_bridge_is_rejected() {
             receiver_id: context.get_account_by_name("bridge").sdk_id(),
             amount: post_action_amount.into(),
             memo: None,
-            msg: near_sdk::serde_json::to_string(&withdraw_msg).unwrap(),
+            msg: near_sdk::serde_json::to_string(&withdraw_msg)
+                .unwrap()
+                .parse()
+                .unwrap(),
             gas: Some(Gas::from_tgas(100)),
         }]),
         extra_msg: None,
@@ -3740,7 +3743,7 @@ async fn test_safe_verify_deposit_to_bridge_recipient_is_rejected() {
         post_actions: None,
         extra_msg: None,
         safe_deposit: Some(satoshi_bridge::SafeDepositMsg {
-            msg: "".to_string(),
+            msg: Default::default(),
         }),
         refund_address: None,
     };
@@ -3902,11 +3905,11 @@ async fn test_zcash_rejects_post_actions() {
             receiver_id: context.get_account_by_name("dapp").sdk_id(),
             amount: 5000.into(),
             memo: None,
-            msg: "".to_string(),
+            msg: Default::default(),
             gas: None,
         }]),
         extra_msg: None,
-        safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+        safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
         refund_address: None,
     };
     let deposit_address = context
@@ -3966,7 +3969,7 @@ async fn test_zcash_deposit_without_safe_deposit_is_handled_as_safe() {
         .unwrap();
     let safe_deposit_address = context
         .get_user_deposit_address(DepositMsg {
-            safe_deposit: Some(satoshi_bridge::SafeDepositMsg { msg: String::new() }),
+            safe_deposit: Some(satoshi_bridge::SafeDepositMsg::default()),
             ..deposit_msg.clone()
         })
         .await
