@@ -1326,7 +1326,7 @@ async fn test_one_click() {
             .view()
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("expected at most 2 post actions"));
+        assert!(format!("{err:?}").contains("expected at most 2 post actions"));
     }
     {
         // amount > current deposit

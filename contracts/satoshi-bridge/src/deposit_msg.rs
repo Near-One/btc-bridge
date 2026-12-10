@@ -90,10 +90,10 @@ fn deserialize_post_actions<'de, D: Deserializer<'de>>(
         fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
             let mut post_actions = Vec::new();
             while let Some(post_action) = seq.next_element()? {
-                if post_actions.len() == MAX_POST_ACTIONS_NUM {
-                    return Err(de::Error::invalid_length(post_actions.len() + 1, &self));
-                }
                 post_actions.push(post_action);
+                if post_actions.len() > MAX_POST_ACTIONS_NUM {
+                    return Err(de::Error::invalid_length(post_actions.len(), &self));
+                }
             }
             Ok(post_actions)
         }
