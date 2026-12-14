@@ -2,33 +2,32 @@ use crate::near_expect::NearExpect;
 use crate::network;
 use bitcoin::hashes::Hash;
 use bitcoin::{absolute, ScriptBuf, TxOut, Txid};
-use near_sdk::require;
+use near_sdk::{env, require};
 use zcash_primitives::transaction::{Transaction as ZCashTransaction, TransactionData, TxVersion};
 use zcash_protocol::consensus::{BlockHeight, BranchId};
-use zcash_protocol::value::Zatoshis;
-use zcash_transparent::address::Script;
-use zcash_transparent::bundle::{Authorized, Bundle, TxIn, TxOut as ZcashTxOut};
+use zcash_protocol::value::{ZatBalance, Zatoshis};
+use zcash_transparent::bundle::{Authorized, Bundle, OutPoint, TxIn};
 use zcash_transparent::sighash::TransparentAuthorizingContext;
+
+pub type ZcashTxOut = zcash_transparent::bundle::TxOut<Zatoshis>;
 
 #[derive(Debug)]
 pub struct TransparentEffects {
-    coins: Vec<ZcashTxOut>,
+    spent_outputs: Vec<(OutPoint, ZcashTxOut)>,
 }
 
 impl zcash_transparent::bundle::Authorization for TransparentEffects {
     type ScriptSig = ();
 }
 
-impl TransparentAuthorizingContext for TransparentEffects {
-    fn input_amounts(&self) -> Vec<Zatoshis> {
-        self.coins.iter().map(|coin| coin.value()).collect()
-    }
-
-    fn input_scriptpubkeys(&self) -> Vec<Script> {
-        self.coins
+impl TransparentAuthorizingContext<Zatoshis> for TransparentEffects {
+    fn spent_outputs<'a>(&'a self) -> impl ExactSizeIterator<Item = (&'a OutPoint, &'a ZcashTxOut)>
+    where
+        Zatoshis: 'a,
+    {
+        self.spent_outputs
             .iter()
-            .map(|coin| coin.script_pubkey().clone())
-            .collect()
+            .map(|(outpoint, coin)| (outpoint, coin))
     }
 }
 
@@ -54,10 +53,9 @@ impl Transaction {
             .inner_tx
             .transparent_bundle()
             .near_expect("ERR_NO_TRANSPARENT_BUNDLE")
-            .vout
-            .clone();
+            .vout();
         outputs
-            .into_iter()
+            .iter()
             .map(|o| bitcoin::TxOut {
                 value: bitcoin::Amount::from_sat(o.value().into_u64()),
                 script_pubkey: ScriptBuf::from(bitcoin::Script::from_bytes(
@@ -93,7 +91,7 @@ impl Transaction {
         vin: &[TxIn<Authorized>],
         vout: &[ZcashTxOut],
         coins: &[ZcashTxOut],
-    ) -> Bundle<TransparentEffects> {
+    ) -> Bundle<TransparentEffects, Zatoshis> {
         require!(
             vin.len() == coins.len(),
             "ERR_INPUT_COIN_MISMATCH: every input needs the coin it spends"
@@ -111,16 +109,19 @@ impl Transaction {
             );
         }
 
-        Bundle {
-            vin: vin
-                .iter()
+        Bundle::from_legacy_parts(
+            vin.iter()
                 .map(|txin| TxIn::from_parts(txin.prevout().clone(), (), txin.sequence()))
                 .collect(),
-            vout: vout.to_vec(),
-            authorization: TransparentEffects {
-                coins: coins.to_vec(),
+            vout.to_vec(),
+            TransparentEffects {
+                spent_outputs: vin
+                    .iter()
+                    .map(|txin| txin.prevout().clone())
+                    .zip(coins.iter().cloned())
+                    .collect(),
             },
-        }
+        )
     }
 
     pub fn to_zcash_tx(
@@ -129,6 +130,7 @@ impl Transaction {
         coins: &[ZcashTxOut],
         expiry_height: u32,
         branch_id: BranchId,
+        shielded_bundle: Option<orchard::Bundle<orchard::bundle::Authorized, ZatBalance>>,
     ) -> TransactionData<TransparentUnauthorized> {
         let transparent_bundle = Self::build_transparent_bundle(vin, vout, coins);
 
@@ -147,7 +149,7 @@ impl Transaction {
                 Some(transparent_bundle),
                 None,
                 None,
-                None,
+                shielded_bundle,
             )
         } else {
             TransactionData::from_parts(
@@ -158,8 +160,9 @@ impl Transaction {
                 Some(transparent_bundle),
                 None,
                 None,
-                None,
+                shielded_bundle,
             )
+            .unwrap_or_else(|_| env::panic_str("ERR_TX_BALANCE: invalid transaction value balance"))
         }
     }
 }
@@ -168,6 +171,7 @@ impl Transaction {
 mod tests {
     use super::*;
     use zcash_script::script::Code;
+    use zcash_transparent::address::Script;
 
     fn p2sh_script() -> Vec<u8> {
         let mut s = vec![0xa9, 0x14];
@@ -192,7 +196,7 @@ mod tests {
                 Script(Code(script.clone())),
             )];
             let bundle = Transaction::build_transparent_bundle(&[], &vout, &[]);
-            assert_eq!(bundle.vout[0].script_pubkey().0 .0, script);
+            assert_eq!(bundle.vout()[0].script_pubkey().0 .0, script);
         }
     }
 
@@ -231,9 +235,12 @@ mod tests {
             std::slice::from_ref(&coin),
             2_000_000,
             BranchId::Nu6,
+            None,
         );
-        let txid_parts = tx_data.digest(zcash_primitives::transaction::txid::TxIdDigester);
-        let bundle = tx_data.transparent_bundle().unwrap();
+        let precomputed =
+            zcash_primitives::transaction::sighash::PrecomputedSighashData::new(tx_data, &())
+                .unwrap();
+        let bundle = precomputed.tx().transparent_bundle().unwrap();
         let sig_input = zcash_primitives::transaction::sighash::SignableInput::Transparent(
             zcash_transparent::sighash::SignableInput::from_parts(
                 bundle,
@@ -246,11 +253,7 @@ mod tests {
             .unwrap(),
         );
 
-        let sighash = zcash_primitives::transaction::sighash::signature_hash(
-            &tx_data,
-            &sig_input,
-            &txid_parts,
-        );
+        let sighash = precomputed.signature_hash(&sig_input).unwrap();
         assert_eq!(
             hex::encode(sighash.as_ref()),
             "3a377cd591fd60bbdf2d1075bb51b661fddeb1182c29f4ac46f5dcc459963b2a",

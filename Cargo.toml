@@ -21,7 +21,7 @@ omni-utils = { git = "https://github.com/near-one/omni-utils", rev = "f9bc3ea4a7
 [profile.release]
 codegen-units = 1
 opt-level = "z"
-lto = true
+lto = "thin"
 debug = false
 panic = "abort"
 overflow-checks = true

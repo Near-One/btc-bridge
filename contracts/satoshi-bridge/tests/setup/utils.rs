@@ -159,42 +159,25 @@ pub fn generate_transaction_bytes(
         .collect();
 
     // Create transparent outputs
-    let zcash_outputs: Vec<ZcashTxOut> = tx_outs
+    let zcash_outputs: Vec<ZcashTxOut<zcash_protocol::value::Zatoshis>> = tx_outs
         .into_iter()
         .map(|(script_addr, value)| {
             // Try to parse as Zcash address first, fallback to Bitcoin address
             let script_pubkey = if script_addr.starts_with('t') || script_addr.starts_with('z') {
-                // Zcash address - decode it properly
-                use zcash_address::ZcashAddress;
-                match ZcashAddress::try_from_encoded(script_addr) {
-                    Ok(zcash_addr) => {
-                        // Use zcash_address crate to properly convert to transparent address
-                        use zcash_protocol::consensus::NetworkType;
-                        let (_network, addr_data) = zcash_addr.convert::<(NetworkType, zcash_transparent::address::TransparentAddress)>()
-                            .expect("Failed to convert Zcash address to transparent address");
-
-                        // Create script from the transparent address
-                        let script_bytes = match addr_data {
-                            zcash_transparent::address::TransparentAddress::PublicKeyHash(hash) => {
-                                // P2PKH: OP_DUP OP_HASH160 <hash> OP_EQUALVERIFY OP_CHECKSIG
-                                let mut script = vec![0x76, 0xa9, 0x14]; // OP_DUP, OP_HASH160, push 20 bytes
-                                script.extend_from_slice(&hash);
-                                script.push(0x88); // OP_EQUALVERIFY
-                                script.push(0xac); // OP_CHECKSIG
-                                script
-                            },
-                            zcash_transparent::address::TransparentAddress::ScriptHash(hash) => {
-                                // P2SH: OP_HASH160 <hash> OP_EQUAL
-                                let mut script = vec![0xa9, 0x14]; // OP_HASH160, push 20 bytes
-                                script.extend_from_slice(&hash);
-                                script.push(0x87); // OP_EQUAL
-                                script
-                            },
-                        };
-                        zcash_transparent::address::Script(Code(script_bytes))
-                    },
-                    Err(_) => panic!("Invalid Zcash address: {}", script_addr),
-                }
+                // Zcash address, decoded by the contract's own parser
+                let address =
+                    satoshi_bridge::network::Address::parse(script_addr, Chain::ZcashMainnet)
+                        .or_else(|_| {
+                            satoshi_bridge::network::Address::parse(
+                                script_addr,
+                                Chain::ZcashTestnet,
+                            )
+                        })
+                        .unwrap_or_else(|e| panic!("Invalid Zcash address {script_addr}: {e}"));
+                let script_pubkey = address
+                    .script_pubkey()
+                    .expect("Zcash address has no transparent receiver");
+                zcash_transparent::address::Script(Code(script_pubkey.to_bytes()))
             } else {
                 // Bitcoin address
                 let address = Address::from_str(script_addr)
@@ -211,11 +194,11 @@ pub fn generate_transaction_bytes(
         .collect();
 
     // Create transparent bundle
-    let transparent_bundle = zcash_transparent::bundle::Bundle {
-        vin: zcash_inputs,
-        vout: zcash_outputs,
-        authorization: zcash_transparent::bundle::Authorized,
-    };
+    let transparent_bundle = zcash_transparent::bundle::Bundle::from_legacy_parts(
+        zcash_inputs,
+        zcash_outputs,
+        Authorized,
+    );
 
     // Build Zcash v5 transaction
     // Use Nu6_1 for testnet to match contract's decode expectations
@@ -228,7 +211,8 @@ pub fn generate_transaction_bytes(
         None, // sapling
         None, // orchard_v5
         None, // orchard (will be added later in withdrawal flow)
-    );
+    )
+    .expect("Invalid transaction value balance");
 
     // Freeze the transaction to get the final Transaction object
     let tx = tx_data.freeze().expect("Failed to freeze transaction");
@@ -267,24 +251,25 @@ pub fn compact_proof_json(tx_bytes: &[u8]) -> near_sdk::serde_json::Value {
 
     let tx = satoshi_bridge::WrappedTransaction::decode(tx_bytes, &Chain::ZcashMainnet)
         .expect("Invalid Zcash transaction");
-    let digests = tx.inner_tx.digest(TxIdDigester);
+    let digests = tx
+        .inner_tx
+        .digest(TxIdDigester, &())
+        .expect("Failed to digest Zcash transaction");
     let transparent = digests
-        .transparent_digests
-        .as_ref()
+        .transparent_digests()
         .expect("Transaction has no transparent bundle");
     let b64 = |h: &blake2b_simd::Hash| Base64VecU8(h.as_bytes().to_vec());
 
     near_sdk::serde_json::json!({
         "version_header": V5_TX_VERSION_HEADER,
         "consensus_branch_id": u32::from(tx.inner_tx.consensus_branch_id()),
-        "header_digest": b64(&digests.header_digest),
+        "header_digest": b64(digests.header_digest()),
         "prevouts_digest": b64(&transparent.prevouts_digest),
         "sequence_digest": b64(&transparent.sequence_digest),
         "sapling_digest": digests
-            .sapling_digest
-            .as_ref()
+            .sapling_digest()
             .map_or_else(|| Base64VecU8(empty_sapling_digest().to_vec()), b64),
-        "orchard_digest": digests.orchard_digest.as_ref().map_or_else(
+        "orchard_digest": digests.orchard_digest().map_or_else(
             || Base64VecU8(empty_orchard_digest(V5_TX_VERSION_HEADER).to_vec()),
             b64,
         ),

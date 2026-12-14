@@ -32,6 +32,7 @@ pub struct BranchIdUpdateBlockHeight {
     pub nu6_2_update: u32,
     pub nu6_3_update: u32,
     pub nu7_update: u32,
+    pub nu8_update: u32,
 }
 
 #[cfg(feature = "zcash")]
@@ -44,6 +45,8 @@ impl BranchIdUpdateBlockHeight {
                 nu6_3_update: 3428143,
                 // https://github.com/ZcashFoundation/zebra/blob/v7.0.0/zebra-chain/src/parameters/constants.rs#L106
                 nu7_update: 3543405,
+                // NU8 has no mainnet activation height yet.
+                nu8_update: 0,
             },
             Chain::ZcashTestnet => Self {
                 nu6_1_update: 3536500,
@@ -51,6 +54,8 @@ impl BranchIdUpdateBlockHeight {
                 nu6_3_update: 4134000,
                 // https://zips.z.cash/zip-0259
                 nu7_update: 4465026,
+                // https://zips.z.cash/zip-0280
+                nu8_update: 4726000,
             },
             _ => unreachable!(),
         }
@@ -60,6 +65,9 @@ impl Chain {
     #[cfg(feature = "zcash")]
     pub fn get_branch_id(&self, block_height: u32) -> BranchId {
         let block_height_update = BranchIdUpdateBlockHeight::new(self);
+        if block_height_update.nu8_update != 0 && block_height >= block_height_update.nu8_update {
+            return BranchId::Nu8;
+        }
         if block_height_update.nu7_update != 0 && block_height >= block_height_update.nu7_update {
             return BranchId::Nu7;
         }
@@ -586,6 +594,42 @@ mod tests {
         }
     }
 
+    /// A Unified Address may carry a post-quantum (Bonsai, ZIP 273) receiver
+    /// from NU8 on. Paying it needs a v7 transaction, which the bridge does not
+    /// build, so it never yields a transparent script; an Orchard receiver next
+    /// to it stays payable.
+    #[test]
+    fn test_parse_unified_address_with_pq_receiver() {
+        use crate::network::ORCHARD_RAW_ADDRESS_SIZE;
+        use zcash_address::unified::{
+            self, Encoding, PqP2shReceiver, PqScheme, Receiver, Revision, Uitem,
+        };
+        use zcash_address::{ToAddress, ZcashAddress};
+        use zcash_protocol::consensus::NetworkType;
+
+        let pq = Uitem::Data(Receiver::PqP2sh(PqP2shReceiver::from_parts(
+            PqScheme::BONSAI,
+            [0x11; 32],
+        )));
+        let orchard = [0x22u8; ORCHARD_RAW_ADDRESS_SIZE];
+        let encode = |items| {
+            let ua = unified::Address::try_from_items(Revision::R2, items).unwrap();
+            ZcashAddress::from_unified(NetworkType::Test, ua).encode()
+        };
+
+        let with_orchard = Address::parse(
+            &encode(vec![pq.clone(), Uitem::Data(Receiver::Orchard(orchard))]),
+            Chain::ZcashTestnet,
+        )
+        .unwrap();
+        assert!(with_orchard.script_pubkey().is_err());
+        assert_eq!(with_orchard.extract_orchard_receiver().unwrap(), orchard);
+
+        let pq_only = Address::parse(&encode(vec![pq]), Chain::ZcashTestnet).unwrap();
+        assert!(pq_only.script_pubkey().is_err());
+        assert!(pq_only.extract_orchard_receiver().is_err());
+    }
+
     #[cfg(feature = "zcash")]
     #[test]
     fn test_get_branch_id_activation_boundaries() {
@@ -635,7 +679,11 @@ mod tests {
             BranchId::Nu6_3
         );
         assert_eq!(Chain::ZcashTestnet.get_branch_id(4_465_026), BranchId::Nu7);
-        assert_eq!(Chain::ZcashTestnet.get_branch_id(u32::MAX), BranchId::Nu7);
+
+        // Testnet: NU8 at 4_726_000 (ZIP-0280).
+        assert_eq!(Chain::ZcashTestnet.get_branch_id(4_725_999), BranchId::Nu7);
+        assert_eq!(Chain::ZcashTestnet.get_branch_id(4_726_000), BranchId::Nu8);
+        assert_eq!(Chain::ZcashTestnet.get_branch_id(u32::MAX), BranchId::Nu8);
 
         // Mainnet: NU6.3 at 3_428_143.
         assert_eq!(
@@ -653,6 +701,7 @@ mod tests {
             BranchId::Nu6_3
         );
         assert_eq!(Chain::ZcashMainnet.get_branch_id(3_543_405), BranchId::Nu7);
+        // NU8 is not scheduled on mainnet, so NU7 stays in effect indefinitely.
         assert_eq!(Chain::ZcashMainnet.get_branch_id(u32::MAX), BranchId::Nu7);
     }
 
@@ -665,5 +714,6 @@ mod tests {
 
         assert_eq!(u32::from(BranchId::Nu6_3), 0x37a5_165b);
         assert_eq!(u32::from(BranchId::Nu7), 0x7719_0ad9);
+        assert_eq!(u32::from(BranchId::Nu8), 0x42e1_3092);
     }
 }
