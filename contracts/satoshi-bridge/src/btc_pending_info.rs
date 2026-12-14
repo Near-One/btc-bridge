@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use std::borrow::{Borrow, BorrowMut};
 
 use crate::{
@@ -312,10 +313,10 @@ impl BTCPendingInfo {
         WrappedTransaction::decode(
             self.tx_bytes_with_sign
                 .as_ref()
-                .expect("Missing tx_bytes_with_sign"),
+                .near_expect("Missing tx_bytes_with_sign"),
             chain,
         )
-        .expect("Deserialization tx_bytes failed")
+        .near_expect("Deserialization tx_bytes failed")
     }
 }
 
@@ -382,7 +383,7 @@ impl Contract {
             .btc_pending_infos
             .get(btc_pending_id)
             .map(Into::into)
-            .expect("BTC pending info not exist")
+            .near_expect("BTC pending info not exist")
     }
 
     pub fn internal_unwrap_mut_btc_pending_info(
@@ -393,14 +394,14 @@ impl Contract {
             .btc_pending_infos
             .get_mut(btc_pending_id)
             .map(Into::into)
-            .expect("BTC pending info not exist")
+            .near_expect("BTC pending info not exist")
     }
 
     pub fn internal_remove_btc_pending_info(&mut self, btc_pending_id: &String) -> BTCPendingInfo {
         self.data_mut()
             .btc_pending_infos
             .remove(btc_pending_id)
-            .expect("BTC pending info not exist")
+            .near_expect("BTC pending info not exist")
             .into()
     }
 
@@ -408,7 +409,7 @@ impl Contract {
         let btc_pending_info = self.internal_remove_btc_pending_info(&btc_pending_id);
         let original_tx_id = btc_pending_info
             .get_original_tx_id()
-            .expect("Not rbf transaction");
+            .near_expect("Not rbf transaction");
         require!(
             !self.data().rbf_txs.contains_key(original_tx_id),
             "Not invalid pending verify rbf"

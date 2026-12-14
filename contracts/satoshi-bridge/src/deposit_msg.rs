@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{
     env, is_structure_equal, near, serde_json, AccountId, Contract, Event, Gas, Value, U128,
 };
@@ -47,7 +48,7 @@ pub struct PostAction {
 }
 
 pub fn get_deposit_path(deposit_msg: &DepositMsg) -> String {
-    let deposit_msg_string = serde_json::to_string(&deposit_msg).unwrap();
+    let deposit_msg_string = serde_json::to_string(&deposit_msg).near_expect("ERR_JSON_SERIALIZE");
     hex::encode(env::sha256(deposit_msg_string.as_bytes()))
 }
 

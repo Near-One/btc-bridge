@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use near_plugins::AccessControllable;
 
 use crate::{
@@ -197,7 +198,7 @@ impl Contract {
                 } else {
                     let output_address =
                         Address::from_script(&output.script_pubkey, config.chain.clone())
-                            .expect("Unsupported btc address type");
+                            .near_expect("Unsupported btc address type");
                     env::panic_str(
                         format!("Invalid transaction output address: {}", output_address).as_str(),
                     );
@@ -258,7 +259,7 @@ impl Contract {
                 script_pubkey: self
                     .generate_utxo_chain_address(&v.get_path())
                     .script_pubkey()
-                    .expect("Invalid address"),
+                    .near_expect("Invalid address"),
             })
             .collect();
 

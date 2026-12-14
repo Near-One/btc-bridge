@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::network;
 use bitcoin::hashes::Hash;
 use bitcoin::{absolute, ScriptBuf, TxOut, Txid};
@@ -49,7 +50,12 @@ impl Transaction {
     }
 
     pub fn output(&self) -> Vec<TxOut> {
-        let outputs = self.inner_tx.transparent_bundle().unwrap().vout.clone();
+        let outputs = self
+            .inner_tx
+            .transparent_bundle()
+            .near_expect("ERR_NO_TRANSPARENT_BUNDLE")
+            .vout
+            .clone();
         outputs
             .into_iter()
             .map(|o| bitcoin::TxOut {

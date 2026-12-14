@@ -1,5 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
+use crate::near_expect::NearExpect;
 use near_sdk::serde_json::Value;
 
 use crate::utxo::UTXOStatus;
@@ -115,10 +116,11 @@ impl Contract {
         confirmations_delta: u64,
     ) -> u64 {
         let result_bytes = env::promise_result_checked(0, MAX_INCLUSION_INFO_RESULT)
-            .expect("Call verify_transaction_inclusion_with_heights failed");
-        let info: Option<TxInclusionInfo> = serde_json::from_slice(&result_bytes)
-            .expect("verify_transaction_inclusion_with_heights returned an unexpected payload");
-        let info = info.expect("Transaction not included in the BTC mainchain");
+            .near_expect("Call verify_transaction_inclusion_with_heights failed");
+        let info: Option<TxInclusionInfo> = serde_json::from_slice(&result_bytes).near_expect(
+            "verify_transaction_inclusion_with_heights returned an unexpected payload",
+        );
+        let info = info.near_expect("Transaction not included in the BTC mainchain");
         self.bump_and_check_confirmations(
             info.tx_block_height,
             info.mainchain_tip_height,
@@ -133,7 +135,7 @@ impl Contract {
             DepositTxProof::Full(tx_bytes) => {
                 let transaction =
                     WrappedTransaction::decode(&tx_bytes.0, &self.internal_config().chain)
-                        .expect("Deserialization tx_bytes failed");
+                        .near_expect("Deserialization tx_bytes failed");
                 DepositTxSummary {
                     tx_id: transaction.compute_txid(),
                     outputs: transaction.output(),
@@ -152,13 +154,13 @@ impl Contract {
         let output = tx_summary
             .outputs
             .get(vout)
-            .unwrap_or_else(|| env::panic_str("vout is out of range"));
+            .near_expect("vout is out of range");
         let balance = output.value.to_sat();
         require!(balance > 0, "Invalid deposit_amount");
         let deposit_address = self.generate_utxo_chain_address(&path);
         let deposit_address_script_pubkey = deposit_address
             .script_pubkey()
-            .expect("Invalid deposit address");
+            .near_expect("Invalid deposit address");
         require!(
             deposit_address_script_pubkey == output.script_pubkey,
             "Invalid deposit tx_bytes"
@@ -428,7 +430,7 @@ fn inject_utxo_id_in_msg(msg: String, utxo_id: &str) -> String {
 
     if let Ok(mut json) = serde_json::from_str::<Value>(&msg) {
         inject(&mut json, utxo_id);
-        serde_json::to_string(&json).unwrap()
+        serde_json::to_string(&json).near_expect("ERR_JSON_SERIALIZE")
     } else {
         msg
     }

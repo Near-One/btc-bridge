@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use near_sdk::serde::{
     self,
     de::{self, Visitor},
@@ -37,7 +38,7 @@ const TX_INPUT_COUNT_LEN: usize = 1;
 const COINBASE_PREVOUT_HASH_START: usize = TX_VERSION_LEN + TX_INPUT_COUNT_LEN;
 
 fn parse_coinbase_tx_id(coinbase_tx_id: &str) -> H256 {
-    let coinbase_tx_id: H256 = coinbase_tx_id.parse().expect("Invalid coinbase_tx_id");
+    let coinbase_tx_id: H256 = coinbase_tx_id.parse().near_expect("Invalid coinbase_tx_id");
     crate::require!(
         coinbase_tx_id.0[COINBASE_PREVOUT_HASH_START..]
             .iter()
@@ -65,10 +66,10 @@ impl ProofArgs {
         confirmations: u64,
     ) -> Self {
         ProofArgs {
-            tx_id: tx_id.parse().expect("Invalid tx_id"),
+            tx_id: tx_id.parse().near_expect("Invalid tx_id"),
             tx_block_blockhash: tx_block_blockhash
                 .parse()
-                .expect("Invalid tx_block_blockhash"),
+                .near_expect("Invalid tx_block_blockhash"),
             tx_index,
             merkle_proof: merkle_proof
                 .into_iter()
@@ -104,10 +105,10 @@ impl ProofArgsV2 {
         confirmations: u64,
     ) -> Self {
         ProofArgsV2 {
-            tx_id: tx_id.parse().expect("Invalid tx_id"),
+            tx_id: tx_id.parse().near_expect("Invalid tx_id"),
             tx_block_blockhash: tx_block_blockhash
                 .parse()
-                .expect("Invalid tx_block_blockhash"),
+                .near_expect("Invalid tx_block_blockhash"),
             tx_index,
             merkle_proof: merkle_proof
                 .into_iter()
@@ -193,10 +194,10 @@ impl TxInclusionProof {
         coinbase_merkle_proof: Vec<String>,
     ) -> Self {
         TxInclusionProof {
-            tx_id: tx_id.parse().expect("Invalid tx_id"),
+            tx_id: tx_id.parse().near_expect("Invalid tx_id"),
             tx_block_blockhash: tx_block_blockhash
                 .parse()
-                .expect("Invalid tx_block_blockhash"),
+                .near_expect("Invalid tx_block_blockhash"),
             tx_index,
             merkle_proof: merkle_proof
                 .into_iter()

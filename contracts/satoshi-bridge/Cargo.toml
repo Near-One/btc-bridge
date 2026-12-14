@@ -22,10 +22,10 @@ container_build_command = [
 ]
 
 [package.metadata.near.reproducible_build.variant.bitcoin]
-container_build_command = ["cargo", "near", "build", "non-reproducible-wasm", "--locked", "--no-abi", "--no-default-features", "--features", "bitcoin"]
+container_build_command = ["cargo", "near", "build", "non-reproducible-wasm", "--locked", "--no-abi", "--no-default-features", "--features", "bitcoin", "--env", "RUSTFLAGS=-C link-arg=-s -Zunstable-options -Cpanic=immediate-abort", "--env", "RUSTC_BOOTSTRAP=1"]
 
 [package.metadata.near.reproducible_build.variant.zcash]
-container_build_command = ["cargo", "near", "build", "non-reproducible-wasm", "--locked", "--no-abi", "--no-default-features", "--features", "zcash"]
+container_build_command = ["cargo", "near", "build", "non-reproducible-wasm", "--locked", "--no-abi", "--no-default-features", "--features", "zcash", "--env", "RUSTFLAGS=-C link-arg=-s -Zunstable-options -Cpanic=immediate-abort", "--env", "RUSTC_BOOTSTRAP=1"]
 
 [dependencies]
 near-sdk.workspace = true

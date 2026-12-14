@@ -34,6 +34,7 @@ pub mod json_utils;
 pub mod kdf;
 pub mod legacy;
 pub mod nbtc;
+pub mod near_expect;
 pub mod network;
 pub mod psbt;
 pub mod rbf;
