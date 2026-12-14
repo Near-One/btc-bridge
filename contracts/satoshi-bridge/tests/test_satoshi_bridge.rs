@@ -4406,7 +4406,15 @@ async fn test_force_cancel_withdraw() {
         context.force_cancel_withdraw("alice", &btc_pending_sign_id, true),
         "Insufficient permissions"
     );
-    check!(context.force_cancel_withdraw("root", &btc_pending_sign_id, true));
+    // Operator alone is not enough: force cancel needs its own role.
+    let bob = context.get_account_by_name("bob").id();
+    check!(context.bridge_acl_grant_role("root", "Operator", bob));
+    check!(
+        context.force_cancel_withdraw("bob", &btc_pending_sign_id, true),
+        "Insufficient permissions"
+    );
+    check!(context.bridge_acl_grant_role("root", "ForceCancelOperator", bob));
+    check!(context.force_cancel_withdraw("bob", &btc_pending_sign_id, true));
     assert_cancelled().await;
     assert_eq!(
         context.ft_balance_of("alice").await.unwrap().0,

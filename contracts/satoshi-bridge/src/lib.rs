@@ -121,6 +121,7 @@ pub enum Role {
     UnpauseManager,
     MigrationOperator,
     TrustedWithdrawSender,
+    ForceCancelOperator,
 }
 
 /// Transaction inclusion proof with coinbase verification (v2).

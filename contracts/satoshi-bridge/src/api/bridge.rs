@@ -182,7 +182,7 @@ impl Contract {
     ///
     /// bool - Whether the refund transfer was successful; `true` if `refund` is `false`.
     #[payable]
-    #[access_control_any(roles(Role::DAO, Role::Operator))]
+    #[access_control_any(roles(Role::DAO, Role::ForceCancelOperator))]
     #[pause(except(roles(Role::DAO)))]
     pub fn force_cancel_withdraw(
         &mut self,
