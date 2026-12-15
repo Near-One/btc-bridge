@@ -55,8 +55,8 @@ impl BranchIdUpdateBlockHeight {
                 nu6_3_update: 3428143,
                 // https://github.com/ZcashFoundation/zebra/blob/v7.0.0/zebra-chain/src/parameters/constants.rs#L106
                 nu7_update: 3543405,
-                // NU8 has no mainnet activation height yet.
-                nu8_update: 0,
+                // https://zips.z.cash/zip-0280 (Draft)
+                nu8_update: 3685000,
             },
             Chain::ZcashTestnet => Self {
                 nu6_1_update: 3536500,
@@ -661,6 +661,14 @@ mod tests {
         );
         assert_eq!(expected.len(), crate::network::PQ_OUTPUT_SCRIPT_LEN);
 
+        // ZIP 316 forbids a PQ receiver next to a P2PKH or P2SH receiver, so a
+        // withdrawal target never has both a transparent script and a PQ one.
+        assert!(unified::Address::try_from_items(
+            Revision::R2,
+            vec![pq.clone(), Uitem::Data(Receiver::P2pkh([0x33; 20]))],
+        )
+        .is_err());
+
         let pq_only = Address::parse(&encode(vec![pq]), Chain::ZcashTestnet).unwrap();
         assert!(pq_only.script_pubkey().is_err());
         assert!(pq_only.extract_orchard_receiver().is_err());
@@ -737,8 +745,11 @@ mod tests {
             BranchId::Nu6_3
         );
         assert_eq!(Chain::ZcashMainnet.get_branch_id(3_543_405), BranchId::Nu7);
-        // NU8 is not scheduled on mainnet, so NU7 stays in effect indefinitely.
-        assert_eq!(Chain::ZcashMainnet.get_branch_id(u32::MAX), BranchId::Nu7);
+
+        // Mainnet: NU8 at 3_685_000 (ZIP-0280).
+        assert_eq!(Chain::ZcashMainnet.get_branch_id(3_684_999), BranchId::Nu7);
+        assert_eq!(Chain::ZcashMainnet.get_branch_id(3_685_000), BranchId::Nu8);
+        assert_eq!(Chain::ZcashMainnet.get_branch_id(u32::MAX), BranchId::Nu8);
     }
 
     /// The consensus branch ids the bridge commits to in sighashes. A wrong

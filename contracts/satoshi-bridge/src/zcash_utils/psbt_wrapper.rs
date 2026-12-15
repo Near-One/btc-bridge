@@ -511,12 +511,10 @@ impl PsbtWrapper {
                 None, // sapling
                 shielded,
             )
-            .unwrap_or_else(|_| env::panic_str("ERR_TX_BALANCE: invalid transaction value balance"))
+            .near_expect("ERR_TX_BALANCE: invalid transaction value balance")
         }
         .freeze()
-        .unwrap_or_else(|_| {
-            env::panic_str("ERR_TX_FREEZE: failed to freeze Zcash transaction data")
-        });
+        .near_expect("ERR_TX_FREEZE: failed to freeze Zcash transaction data");
 
         Transaction { inner_tx }
     }

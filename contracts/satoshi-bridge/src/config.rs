@@ -205,7 +205,9 @@ impl Config {
     ///
     /// A Unified Address with a post-quantum (Bonsai) receiver yields its PQ output script
     /// instead (see [`network::PQ_OUTPUT_SCRIPT_PREFIX`]), so a withdrawal names that
-    /// recipient as an ordinary output.
+    /// recipient as an ordinary output. The order of the two lookups does not matter:
+    /// ZIP 316 forbids a PQ receiver next to a P2PKH or P2SH receiver, so an address has
+    /// at most one of them.
     pub fn target_script_pubkey(&self, address_string: &str) -> Option<ScriptBuf> {
         let chain = self.get_utxo_network();
 

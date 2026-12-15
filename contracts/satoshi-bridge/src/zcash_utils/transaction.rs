@@ -2,7 +2,7 @@ use crate::near_expect::NearExpect;
 use crate::network;
 use bitcoin::hashes::Hash;
 use bitcoin::{absolute, ScriptBuf, TxOut, Txid};
-use near_sdk::{env, require};
+use near_sdk::require;
 use zcash_primitives::transaction::{Transaction as ZCashTransaction, TransactionData, TxVersion};
 use zcash_protocol::consensus::{BlockHeight, BranchId};
 use zcash_protocol::value::{ZatBalance, Zatoshis};
@@ -223,7 +223,7 @@ impl Transaction {
                 None,
                 shielded_bundle,
             )
-            .unwrap_or_else(|_| env::panic_str("ERR_TX_BALANCE: invalid transaction value balance"))
+            .near_expect("ERR_TX_BALANCE: invalid transaction value balance")
         }
     }
 
