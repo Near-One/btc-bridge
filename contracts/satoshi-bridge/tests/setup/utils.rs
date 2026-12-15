@@ -225,6 +225,83 @@ pub fn generate_transaction_bytes(
     buf
 }
 
+/// A v7 (ZIP 248) transaction paying `amount` to `deposit_address`, as a user
+/// spending from a post-quantum (Bonsai) address would send it. It keeps the
+/// inputs of the reference `MIXED` vector, one legacy and two Bonsai spends,
+/// and its Bonsai outputs, and replaces the legacy outputs with the deposit.
+///
+/// The v7 txid commits to the transparent value balance, not to each spent
+/// coin's value, so every input is credited `amount` to keep the balance
+/// non-negative.
+#[cfg(feature = "zcash")]
+pub fn generate_v7_pq_deposit_tx_bytes(deposit_address: &str, amount: u64) -> Vec<u8> {
+    use zcash_primitives::transaction::{Authorized, Transaction, TransactionData};
+    use zcash_protocol::consensus::BranchId;
+    use zcash_protocol::value::{ZatBalance, Zatoshis};
+    use zcash_script::script::Code;
+    use zcash_transparent::bundle::{Bundle, TxOut as ZcashTxOut};
+
+    let vectors: near_sdk::serde_json::Value =
+        near_sdk::serde_json::from_str(include_str!("../data/zip_0248_pq_vectors.json")).unwrap();
+    let mixed = vectors["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "MIXED")
+        .expect("MIXED vector");
+    let tx = Transaction::read(
+        &hex::decode(mixed["tx"].as_str().unwrap()).unwrap()[..],
+        BranchId::Nu8,
+    )
+    .unwrap();
+    let source = tx.transparent_bundle().unwrap();
+
+    let script_pubkey =
+        satoshi_bridge::network::Address::parse(deposit_address, Chain::ZcashTestnet)
+            .or_else(|_| {
+                satoshi_bridge::network::Address::parse(deposit_address, Chain::ZcashMainnet)
+            })
+            .expect("Invalid Zcash deposit address")
+            .script_pubkey()
+            .expect("Deposit address has no transparent script");
+    let deposit = ZcashTxOut::new(
+        Zatoshis::from_u64(amount).unwrap(),
+        zcash_transparent::address::Script(Code(script_pubkey.to_bytes())),
+    );
+    let bundle = Bundle::from_parts(
+        source.vin().to_vec(),
+        vec![deposit],
+        source.pq_inputs().to_vec(),
+        source.pq_outputs().to_vec(),
+        zcash_transparent::bundle::Authorized,
+    );
+
+    let input_count = (bundle.vin().len() + bundle.pq_inputs().len()) as u64;
+    let pq_out: u64 = bundle
+        .pq_outputs()
+        .iter()
+        .map(|o| o.value().into_u64())
+        .sum();
+    let balance = i64::try_from(input_count * amount - amount - pq_out).unwrap();
+    let data = TransactionData::<Authorized>::from_parts_v7_balanced(
+        BranchId::Nu8,
+        tx.lock_time(),
+        tx.expiry_height(),
+        ZatBalance::from_i64(balance).unwrap(),
+        |_| Some(Zatoshis::from_u64(amount).unwrap()),
+        Zatoshis::ZERO,
+        Some(bundle),
+        None,
+        None,
+        None,
+    )
+    .expect("Unbalanced v7 deposit transaction");
+
+    let mut bytes = Vec::new();
+    data.freeze().unwrap().write(&mut bytes).unwrap();
+    bytes
+}
+
 pub fn proof_json(
     tx_block_blockhash: String,
     tx_index: u64,

@@ -202,13 +202,19 @@ impl Config {
     /// withdrawal's transparent outputs are all change and there is no target scriptPubKey
     /// to match against. The address must still be parseable for the configured chain; an
     /// unparseable address panics, matching `string_to_script_pubkey`.
+    ///
+    /// A Unified Address with a post-quantum (Bonsai) receiver yields its PQ output script
+    /// instead (see [`network::PQ_OUTPUT_SCRIPT_PREFIX`]), so a withdrawal names that
+    /// recipient as an ordinary output.
     pub fn target_script_pubkey(&self, address_string: &str) -> Option<ScriptBuf> {
         let chain = self.get_utxo_network();
 
-        Address::parse(address_string, chain)
-            .unwrap_or_else(|e| env::panic_str(&format!("{address_string}: {e}")))
+        let address = Address::parse(address_string, chain)
+            .unwrap_or_else(|e| env::panic_str(&format!("{address_string}: {e}")));
+        address
             .script_pubkey()
             .ok()
+            .or_else(|| address.pq_output_script())
     }
 
     pub fn get_utxo_network(&self) -> network::Chain {

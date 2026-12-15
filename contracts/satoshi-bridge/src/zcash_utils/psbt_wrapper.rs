@@ -1,7 +1,7 @@
 use crate::near_expect::NearExpect;
 use crate::network::ORCHARD_RAW_ADDRESS_SIZE;
 use crate::zcash_utils::orchard_policy::{self, OrchardOutput, ParsedOrchardBundle};
-use crate::zcash_utils::transaction::{Transaction, ZcashTxOut};
+use crate::zcash_utils::transaction::{pq_output, split_outputs, Transaction, ZcashTxOut};
 use crate::*;
 use bitcoin::hashes::Hash;
 use bitcoin::{OutPoint, TxOut};
@@ -13,7 +13,9 @@ use zcash_primitives::transaction::components::transparent::{
 };
 use zcash_primitives::transaction::fees::transparent::{InputSize, OutputView};
 use zcash_primitives::transaction::fees::FeeRule;
-use zcash_primitives::transaction::sighash::PrecomputedSighashData;
+use zcash_primitives::transaction::sighash::{
+    PrecomputedSighashData, V7SighashData, V7SignatureContext,
+};
 use zcash_primitives::transaction::{TransactionData, TxVersion};
 use zcash_protocol::consensus::{BlockHeight, BranchId};
 use zcash_protocol::value::Zatoshis;
@@ -447,9 +449,36 @@ impl PsbtWrapper {
     }
 
     pub fn get_zcash_tx(self) -> Transaction {
+        let (legacy_vout, pq_vout) = split_outputs(&self.vout);
+        if !pq_vout.is_empty() {
+            require!(
+                self.orchard.is_none(),
+                "ERR_PQ_WITH_SHIELDED: a post-quantum output cannot be combined with a shielded output"
+            );
+            let bundle = zcash_transparent::bundle::Bundle::from_parts(
+                self.vin.clone(),
+                legacy_vout,
+                Vec::new(),
+                pq_vout,
+                Authorized,
+            );
+            let input_values: Vec<Zatoshis> =
+                self.inputs_utxo.iter().map(|coin| coin.value()).collect();
+            let inner_tx =
+                WrappedTransaction::to_v7_tx::<zcash_primitives::transaction::Authorized>(
+                    self.branch_id,
+                    self.expiry_height,
+                    bundle,
+                    &input_values,
+                )
+                .freeze()
+                .near_expect("ERR_TX_FREEZE: failed to freeze Zcash transaction data");
+            return Transaction { inner_tx };
+        }
+
         let transparent_bundle = zcash_transparent::bundle::Bundle::from_legacy_parts(
             self.vin.clone(),
-            self.vout.clone(),
+            legacy_vout,
             Authorized,
         );
 
@@ -514,6 +543,22 @@ impl PsbtWrapper {
             self.branch_id,
             self.orchard.as_ref().map(|b| b.bundle.clone()),
         );
+        // A withdrawal paying a post-quantum (Bonsai) recipient is v7, which signs
+        // the ZIP 248 variant-0 digest. The bridge's inputs stay legacy ECDSA, so
+        // only the digest changes.
+        if tx_data.version() == TxVersion::V7 {
+            let sighash = V7SighashData::from_authorizing_context(&tx_data, &())
+                .near_expect("ERR_TX_DIGEST: failed to digest Zcash transaction");
+            return vins
+                .iter()
+                .map(|&index| {
+                    *sighash
+                        .signature_hash(&V7SignatureContext::Transparent { index })
+                        .near_expect("ERR_SIGHASH: failed to compute sighash")
+                        .as_ref()
+                })
+                .collect();
+        }
         let precomputed = PrecomputedSighashData::new(tx_data, &())
             .near_expect("ERR_TX_DIGEST: failed to digest Zcash transaction");
         let transparent_bundle = precomputed
@@ -575,7 +620,13 @@ impl PsbtWrapper {
 
         zip317_min_fee(
             self.vin.len(),
-            self.vout.iter().map(|i| i.serialized_size()).collect(),
+            self.vout
+                .iter()
+                .map(|output| match pq_output(output) {
+                    Some(pq) => pq.serialized_size(),
+                    None => output.serialized_size(),
+                })
+                .collect(),
             orchard_action_count,
             ironwood_action_count,
         )
@@ -929,5 +980,96 @@ mod tests {
             assert_eq!(decoded.inner_tx.consensus_branch_id(), BranchId::Nu8);
             assert_eq!(decoded.compute_txid(), tx.compute_txid());
         }
+    }
+
+    /// A withdrawal paying a Bonsai recipient: the first output carries the
+    /// recipient's PQ output script, the second is legacy change.
+    fn bonsai_psbt(branch_id: BranchId) -> PsbtWrapper {
+        let mut psbt = psbt(branch_id, 2);
+        let mut script = crate::network::PQ_OUTPUT_SCRIPT_PREFIX.to_vec();
+        script.push(0x01); // Bonsai
+        script.extend_from_slice(&[0x5a; 32]);
+        // Inputs total 20_001; v7 rejects outputs that exceed them.
+        psbt.vout[0] = ZcashTxOut::new(Zatoshis::from_u64(12_000).unwrap(), Script(Code(script)));
+        psbt.vout[1] = ZcashTxOut::new(Zatoshis::from_u64(5_000).unwrap(), p2pkh(0xbb));
+        psbt
+    }
+
+    #[test]
+    fn test_bonsai_output_builds_v7() {
+        let psbt = bonsai_psbt(BranchId::Nu8);
+        let hashes = psbt.get_hashes_to_sign(&[0, 1]);
+        assert_ne!(hashes[0], hashes[1]);
+
+        let tx = bonsai_psbt(BranchId::Nu8).get_zcash_tx();
+        assert_eq!(tx.inner_tx.version(), TxVersion::V7);
+        let bundle = tx.inner_tx.transparent_bundle().unwrap();
+        assert_eq!(bundle.vout().len(), 1, "change stays a legacy output");
+        assert_eq!(bundle.pq_outputs().len(), 1);
+        assert_eq!(bundle.pq_outputs()[0].value().into_u64(), 12_000);
+
+        // `output()` lists legacy outputs first and gives the PQ output back as
+        // the script it was requested with.
+        let outputs = tx.output();
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(
+            outputs[0].script_pubkey.as_bytes(),
+            psbt.vout[1].script_pubkey().0 .0
+        );
+        assert_eq!(
+            outputs[1].script_pubkey.as_bytes(),
+            psbt.vout[0].script_pubkey().0 .0
+        );
+
+        let encoded = tx.encode().unwrap();
+        let decoded =
+            WrappedTransaction::decode(&encoded, &crate::network::Chain::ZcashTestnet).unwrap();
+        assert_eq!(decoded.compute_txid(), tx.compute_txid());
+        assert_eq!(
+            bonsai_psbt(BranchId::Nu8).get_pending_id(),
+            tx.compute_txid().to_string()
+        );
+    }
+
+    /// The digests sent to Chain Signatures must be the ones a validator
+    /// computes from the final signed transaction, or the signatures fail.
+    #[test]
+    fn test_bonsai_sighash_matches_signed_transaction() {
+        use zcash_transparent::sighash::TransparentSigningContext;
+
+        let mut psbt = bonsai_psbt(BranchId::Nu8);
+        let hashes = psbt.get_hashes_to_sign(&[0, 1]);
+        for vin in 0..psbt.vin.len() {
+            let prevout = psbt.vin[vin].prevout().clone();
+            psbt.vin[vin] = ZcashTxIn::from_parts(prevout, Script(Code(vec![0x51; 107])), u32::MAX);
+        }
+        let coins: Vec<_> = psbt
+            .vin
+            .iter()
+            .map(|txin| txin.prevout().clone())
+            .zip(psbt.inputs_utxo.iter().cloned())
+            .collect();
+        let signed = psbt.get_zcash_tx();
+        let validator = V7SighashData::from_transaction(
+            &signed.inner_tx,
+            &(),
+            &TransparentSigningContext::new(coins, vec![]),
+        )
+        .unwrap();
+        for (index, hash) in hashes.iter().enumerate() {
+            assert_eq!(
+                validator
+                    .signature_hash(&V7SignatureContext::Transparent { index })
+                    .unwrap()
+                    .as_ref(),
+                hash
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "ERR_PQ_OUTPUT_BEFORE_NU8")]
+    fn test_bonsai_output_rejected_before_nu8() {
+        bonsai_psbt(BranchId::Nu7).get_hashes_to_sign(&[0]);
     }
 }

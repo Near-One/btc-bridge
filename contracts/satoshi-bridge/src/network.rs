@@ -14,6 +14,16 @@ pub const ORCHARD_RAW_ADDRESS_SIZE: usize = 43;
 /// Type alias for Orchard raw address bytes to avoid magic numbers.
 pub type OrchardRawAddress = [u8; ORCHARD_RAW_ADDRESS_SIZE];
 
+/// Prefix of the output "script" a withdrawal uses to name a post-quantum
+/// (Bonsai, ZIP 273) recipient: the ZIP 316 typed encoding of a Unified
+/// Address's PQ P2SH receiver, i.e. typecode `0x04`, length 33, then the scheme
+/// byte and the 32-byte commitment. It is never a valid legacy output script;
+/// the Zcash transaction builder turns it into a v7 PQ output.
+pub const PQ_OUTPUT_SCRIPT_PREFIX: [u8; 2] = [0x04, 0x21];
+
+/// Length of a PQ output script: the prefix, the scheme byte and the commitment.
+pub const PQ_OUTPUT_SCRIPT_LEN: usize = 35;
+
 #[near(serializers = [borsh, json])]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Chain {
@@ -259,6 +269,25 @@ impl Address {
                 Err("No receiver found in address".to_string())
             }
         }
+    }
+
+    /// The PQ output script (see [`PQ_OUTPUT_SCRIPT_PREFIX`]) of a Unified
+    /// Address's post-quantum receiver, if it has one.
+    pub fn pq_output_script(&self) -> Option<bitcoin::ScriptBuf> {
+        let Address::Unified { address, .. } = self else {
+            return None;
+        };
+        address
+            .items_as_parsed()
+            .iter()
+            .find_map(|item| match item {
+                Uitem::Data(Receiver::PqP2sh(receiver)) => {
+                    let mut script = PQ_OUTPUT_SCRIPT_PREFIX.to_vec();
+                    script.extend_from_slice(&receiver.to_bytes());
+                    Some(bitcoin::ScriptBuf::from_bytes(script))
+                }
+                _ => None,
+            })
     }
 
     /// Extract the Orchard receiver raw bytes from a Unified Address string for the given chain.
@@ -624,6 +653,13 @@ mod tests {
         .unwrap();
         assert!(with_orchard.script_pubkey().is_err());
         assert_eq!(with_orchard.extract_orchard_receiver().unwrap(), orchard);
+        let mut expected = vec![0x04, 0x21, 0x01];
+        expected.extend_from_slice(&[0x11; 32]);
+        assert_eq!(
+            with_orchard.pq_output_script().unwrap().as_bytes(),
+            expected.as_slice()
+        );
+        assert_eq!(expected.len(), crate::network::PQ_OUTPUT_SCRIPT_LEN);
 
         let pq_only = Address::parse(&encode(vec![pq]), Chain::ZcashTestnet).unwrap();
         assert!(pq_only.script_pubkey().is_err());
