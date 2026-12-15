@@ -138,7 +138,9 @@ impl Contract {
                 u128::from(v.value.to_sat())
             })
             .sum::<u128>();
-        let gas_fee = input_amount - output_amount;
+        let gas_fee = input_amount
+            .checked_sub(output_amount)
+            .near_expect("The output amount exceeds the input amount");
         Self::check_min_fee_chain_specific(psbt, gas_fee);
         if !is_cancel {
             require!(
@@ -226,8 +228,13 @@ impl Contract {
                 )
             );
         }
-        let gas_fee = total_input_amount - total_output_amount;
-        let expected_received_amount = amount - withdraw_fee - gas_fee;
+        let gas_fee = total_input_amount
+            .checked_sub(total_output_amount)
+            .near_expect("The output amount exceeds the input amount");
+        let expected_received_amount = amount
+            .checked_sub(withdraw_fee)
+            .and_then(|amount| amount.checked_sub(gas_fee))
+            .near_expect("The amount does not cover the withdraw fee and gas fee");
         require!(
             actual_received_amount == expected_received_amount,
             format!(

@@ -265,13 +265,13 @@ impl PsbtWrapper {
                     Some(&orchard.bundle),
                     &mut buf,
                 )
-                .near_expect("ERR_FEE_CALCULATION");
+                .near_expect("ERR_PSBT_WRITE");
             } else {
                 zcash_primitives::transaction::components::orchard::write_v5_bundle(
                     Some(&orchard.bundle),
                     &mut buf,
                 )
-                .near_expect("ERR_FEE_CALCULATION");
+                .near_expect("ERR_PSBT_WRITE");
             }
 
             buf.write_all(&[1u8; 1]).near_expect("ERR_PSBT_WRITE");

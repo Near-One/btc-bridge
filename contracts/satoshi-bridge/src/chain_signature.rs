@@ -93,7 +93,11 @@ impl Contract {
     ) -> Promise {
         let btc_pending_info = self.internal_unwrap_btc_pending_info(&btc_pending_sign_id);
         require!(
-            btc_pending_info.signatures[sign_index].is_none(),
+            btc_pending_info
+                .signatures
+                .get(sign_index)
+                .near_expect("Invalid sign index")
+                .is_none(),
             "Already signed"
         );
         let payload = btc_pending_info.get_psbt().get_hash_to_sign(sign_index);
