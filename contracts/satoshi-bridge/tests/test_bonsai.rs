@@ -30,6 +30,116 @@ fn bonsai_address() -> String {
     ZcashAddress::from_unified(zcash_protocol::consensus::NetworkType::Test, ua).encode()
 }
 
+/// ZIP 316's Bech32m variant: Bech32m without BIP 350's 90-character limit.
+enum Bech32mZip316 {}
+impl bitcoin::bech32::Checksum for Bech32mZip316 {
+    type MidstateRepr = <bitcoin::bech32::Bech32m as bitcoin::bech32::Checksum>::MidstateRepr;
+    const CODE_LENGTH: usize = 4194368;
+    const CHECKSUM_LENGTH: usize = bitcoin::bech32::Bech32m::CHECKSUM_LENGTH;
+    const GENERATOR_SH: [u32; 5] = bitcoin::bech32::Bech32m::GENERATOR_SH;
+    const TARGET_RESIDUE: u32 = bitcoin::bech32::Bech32m::TARGET_RESIDUE;
+}
+
+/// The HRP padding ZIP 316 appends before F4Jumble.
+fn ua_padding(hrp: &bitcoin::bech32::Hrp) -> [u8; 16] {
+    let mut padding = [0u8; 16];
+    padding[..hrp.len()].copy_from_slice(hrp.as_str().as_bytes());
+    padding
+}
+
+/// Decodes a Unified Address to its HRP and raw typed items, following ZIP 316
+/// directly: Bech32m, F4Jumble inverse, then the HRP padding removed. Nothing
+/// here applies `zcash_address`'s rules about which receivers may combine.
+fn ua_to_raw_items(address: &str) -> (bitcoin::bech32::Hrp, Vec<u8>) {
+    let parsed =
+        bitcoin::bech32::primitives::decode::CheckedHrpstring::new::<Bech32mZip316>(address)
+            .unwrap();
+    let hrp = parsed.hrp();
+    let mut bytes: Vec<u8> = parsed.byte_iter().collect();
+    f4jumble::f4jumble_inv_mut(&mut bytes).unwrap();
+    let (items, padding) = bytes.split_at(bytes.len() - 16);
+    assert_eq!(padding, ua_padding(&hrp));
+    (hrp, items.to_vec())
+}
+
+/// The inverse of [`ua_to_raw_items`]: encodes raw typed items as a Unified
+/// Address without checking which receivers they hold.
+fn ua_from_raw_items(hrp: bitcoin::bech32::Hrp, items: &[u8]) -> String {
+    let mut padded = items.to_vec();
+    padded.extend_from_slice(&ua_padding(&hrp));
+    let jumbled = f4jumble::f4jumble(&padded).unwrap();
+    bitcoin::bech32::encode::<Bech32mZip316>(hrp, &jumbled).unwrap()
+}
+
+/// Inserts a typed item right before the PQ P2SH item (typecode 0x04), where
+/// ZIP 316's ascending typecode order puts any receiver with a lower typecode.
+fn insert_before_pq_item(items: &[u8], typecode: u8, data: &[u8]) -> Vec<u8> {
+    let mut i = 0;
+    while i < items.len() {
+        let (item_typecode, len) = (items[i], items[i + 1]);
+        // Single-byte CompactSize typecodes and lengths, as in these addresses.
+        assert!(item_typecode < 0xfd && len < 0xfd);
+        if item_typecode == 0x04 {
+            let mut out = items[..i].to_vec();
+            out.push(typecode);
+            out.push(u8::try_from(data.len()).unwrap());
+            out.extend_from_slice(data);
+            out.extend_from_slice(&items[i..]);
+            return out;
+        }
+        i += 2 + usize::from(len);
+    }
+    panic!("no PQ P2SH item");
+}
+
+/// A Bonsai Unified Address with one more receiver of `typecode`, encoded
+/// byte for byte so that `zcash_address`'s builder cannot refuse it.
+fn bonsai_address_with(typecode: u8, data: &[u8]) -> String {
+    let (hrp, items) = ua_to_raw_items(&bonsai_address());
+    ua_from_raw_items(hrp, &insert_before_pq_item(&items, typecode, data))
+}
+
+const NOT_PERMITTED_BESIDE_PQ: &str = "is not permitted beside a post-quantum P2SH item";
+
+/// Review question: if a Unified Address held both a transparent and a Bonsai
+/// receiver, `target_script_pubkey` would pick the transparent script, and a
+/// withdrawal paying the Bonsai receiver would fail. Such an address cannot
+/// reach the bridge: ZIP 316 forbids a PQ receiver next to a P2PKH, P2SH or
+/// Sapling receiver, and the parser the bridge uses enforces it.
+#[test]
+fn test_address_cannot_hold_transparent_and_bonsai_receivers() {
+    let bonsai = bonsai_address();
+
+    // Control: the hand encoder reproduces a valid address exactly.
+    let (hrp, items) = ua_to_raw_items(&bonsai);
+    assert_eq!(ua_from_raw_items(hrp, &items), bonsai);
+
+    // Control: Orchard may sit next to a Bonsai receiver, so the same insertion
+    // yields an address the bridge accepts, with the same Bonsai script.
+    let with_orchard = Address::parse(&bonsai_address_with(0x03, &[0x22; 43]), Chain::ZcashTestnet)
+        .expect("Orchard is permitted beside a PQ receiver");
+    assert_eq!(
+        with_orchard.pq_output_script(),
+        Address::parse(&bonsai, Chain::ZcashTestnet)
+            .unwrap()
+            .pq_output_script()
+    );
+
+    // P2PKH (0x00) and P2SH (0x01) next to a Bonsai receiver never parse, so
+    // `target_script_pubkey` never sees an address with both scripts.
+    for (typecode, name) in [(0x00, "P2PKH"), (0x01, "P2SH")] {
+        let mixed = bonsai_address_with(typecode, &[0x33; 20]);
+        let err = Address::parse(&mixed, Chain::ZcashTestnet)
+            .expect_err(&format!("{name} beside a PQ receiver must be rejected"));
+        assert!(
+            err.contains(&format!(
+                "Typecode 0x{typecode:02X} {NOT_PERMITTED_BESIDE_PQ}"
+            )),
+            "{name}: {err}"
+        );
+    }
+}
+
 /// Deposits `DEPOSIT_AMOUNT` for alice from a Bonsai address (a v7 deposit)
 /// and returns its txid.
 async fn deposit_from_bonsai(context: &Context) -> String {
@@ -282,5 +392,89 @@ async fn test_withdraw_to_bonsai_address() {
     assert_eq!(
         context.ft_balance_of("alice").await.unwrap().0,
         u128::from(DEPOSIT_AMOUNT) - withdraw_amount
+    );
+}
+
+/// The same address as a withdrawal target: the withdrawal names the Bonsai
+/// receiver, the contract rejects the address itself, and alice gets her nBTC
+/// back with the bridge state unchanged.
+#[tokio::test]
+async fn test_withdraw_to_transparent_and_bonsai_address_is_rejected() {
+    let worker = near_workspaces::sandbox().await.unwrap();
+    let context = Context::new(&worker, Some("ZcashTestnet".to_string())).await;
+    check!(context.storage_deposit("nbtc", "alice"));
+    context.set_light_client_block_height(POST_NU8_HEIGHT).await;
+    let deposit_txid = deposit_from_bonsai(&context).await;
+
+    let utxos_before = context.get_utxos_paged().await.unwrap();
+    let mixed = bonsai_address_with(0x00, &[0x33; 20]);
+    let bonsai_script = Address::parse(&bonsai_address(), Chain::ZcashTestnet)
+        .unwrap()
+        .pq_output_script()
+        .unwrap();
+    let change_script = Address::parse(
+        &context.get_change_address().await.unwrap(),
+        Chain::ZcashTestnet,
+    )
+    .unwrap()
+    .script_pubkey()
+    .unwrap();
+
+    let outcome = context
+        .do_withdraw(
+            "alice",
+            "bridge",
+            200_000,
+            TokenReceiverMessage::Withdraw {
+                target_btc_address: mixed,
+                input: vec![OutPoint {
+                    txid: deposit_txid.parse().unwrap(),
+                    vout: 0,
+                }],
+                output: vec![
+                    TxOut {
+                        value: Amount::from_sat(150_000),
+                        script_pubkey: bonsai_script,
+                    },
+                    TxOut {
+                        value: Amount::from_sat(300_000),
+                        script_pubkey: change_script,
+                    },
+                ],
+                max_gas_fee: None,
+                chain_specific_data: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let failures = outcome
+        .receipt_failures()
+        .iter()
+        .map(|f| format!("{f:?}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        failures.contains(NOT_PERMITTED_BESIDE_PQ),
+        "expected the address to be rejected, got: {failures}"
+    );
+    assert_eq!(
+        context.ft_balance_of("alice").await.unwrap().0,
+        u128::from(DEPOSIT_AMOUNT),
+        "the withdrawn nBTC is refunded"
+    );
+    assert!(context
+        .get_btc_pending_infos_paged()
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        context
+            .get_utxos_paged()
+            .await
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        utxos_before.keys().collect::<Vec<_>>()
     );
 }
