@@ -1,7 +1,5 @@
 #![allow(clippy::too_many_arguments)]
 
-use near_sdk::serde_json::Value;
-
 use crate::utxo::UTXOStatus;
 use crate::{
     btc_light_client::TxInclusionInfo,
@@ -308,8 +306,7 @@ impl Contract {
             UTXOStatus::DepositInProgress(pending_utxo_info.utxo.clone().into()),
         );
 
-        let msg = (!msg.is_empty())
-            .then(|| inject_utxo_id_in_msg(msg, &pending_utxo_info.utxo_storage_key));
+        let msg = (!msg.is_empty()).then_some(msg);
 
         ext_nbtc::ext(self.internal_config().nbtc_account_id.clone())
             .with_static_gas(GAS_FOR_MINT_CALL)
@@ -402,109 +399,5 @@ fn is_refund_required() -> bool {
         }
         // Unexpected case: don't refund
         Err(_) => false,
-    }
-}
-
-fn inject_utxo_id_in_msg(msg: String, utxo_id: &str) -> String {
-    fn inject(value: &mut Value, utxo_id: &str) {
-        match value {
-            Value::Object(map) => {
-                for (k, v) in map.iter_mut() {
-                    if k == "utxo_id" {
-                        *v = Value::String(utxo_id.to_string());
-                    } else {
-                        inject(v, utxo_id);
-                    }
-                }
-            }
-            Value::Array(arr) => {
-                for v in arr.iter_mut() {
-                    inject(v, utxo_id);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if let Ok(mut json) = serde_json::from_str::<Value>(&msg) {
-        inject(&mut json, utxo_id);
-        serde_json::to_string(&json).unwrap()
-    } else {
-        msg
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::btc_light_client::deposit::inject_utxo_id_in_msg;
-    use near_sdk::{near, serde_json};
-
-    #[near(serializers=[json])]
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct UtxoFinTransferMsg {
-        pub utxo_id: String,
-        pub recipient: String,
-        pub relayer_fee: String,
-        pub msg: String,
-    }
-
-    #[near(serializers=[json])]
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum BridgeOnTransferMsg {
-        UtxoFinTransfer(UtxoFinTransferMsg),
-    }
-
-    #[test]
-    fn test_duplicated_utxo_id_injection() {
-        let duplicated_msg =
-            r#"{"utxo_id":"first","utxo_id":"second","recipient":"some_recipient","relayer_fee":"1000","msg":"OS"}"#
-                .to_string();
-
-        let injected_msg = inject_utxo_id_in_msg(duplicated_msg, "correct_utxo_id");
-        let parsed_msg: UtxoFinTransferMsg = serde_json::from_str(&injected_msg).unwrap();
-        let expected = UtxoFinTransferMsg {
-            utxo_id: "correct_utxo_id".to_string(),
-            recipient: "some_recipient".to_string(),
-            relayer_fee: "1000".to_string(),
-            msg: "OS".to_string(),
-        };
-
-        assert_eq!(parsed_msg, expected);
-    }
-
-    #[test]
-    fn test_utxo_id_injection() {
-        let nested_msg =
-            r#"{"UtxoFinTransfer":{"msg":"OS","recipient":"some_recipient","relayer_fee":"1000","utxo_id":"{{UTXO_TX_ID}}"}}"#
-                .to_string();
-
-        let injected_msg = inject_utxo_id_in_msg(nested_msg, "correct_utxo_id");
-        let parsed_msg: BridgeOnTransferMsg = serde_json::from_str(&injected_msg).unwrap();
-        let expected = BridgeOnTransferMsg::UtxoFinTransfer(UtxoFinTransferMsg {
-            utxo_id: "correct_utxo_id".to_string(),
-            recipient: "some_recipient".to_string(),
-            relayer_fee: "1000".to_string(),
-            msg: "OS".to_string(),
-        });
-
-        assert_eq!(parsed_msg, expected);
-    }
-
-    #[test]
-    fn test_already_set_utxo_id_injection() {
-        let nested_msg =
-            r#"{"UtxoFinTransfer":{"msg":"OS","recipient":"{{UTXO_TX_ID}}","relayer_fee":"1000","utxo_id":"invalid_utxo_id"}}"#
-                .to_string();
-
-        let injected_msg = inject_utxo_id_in_msg(nested_msg, "correct_utxo_id");
-        let parsed_msg: BridgeOnTransferMsg = serde_json::from_str(&injected_msg).unwrap();
-        let expected = BridgeOnTransferMsg::UtxoFinTransfer(UtxoFinTransferMsg {
-            utxo_id: "correct_utxo_id".to_string(),
-            recipient: "{{UTXO_TX_ID}}".to_string(),
-            relayer_fee: "1000".to_string(),
-            msg: "OS".to_string(),
-        });
-
-        assert_eq!(parsed_msg, expected);
     }
 }
