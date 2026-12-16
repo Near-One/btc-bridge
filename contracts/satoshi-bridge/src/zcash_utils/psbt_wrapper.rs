@@ -1,23 +1,28 @@
 use crate::near_expect::NearExpect;
 use crate::network::ORCHARD_RAW_ADDRESS_SIZE;
 use crate::zcash_utils::orchard_policy::{self, OrchardOutput, ParsedOrchardBundle};
-use crate::zcash_utils::transaction::{Transaction, TransparentUnauthorized};
+use crate::zcash_utils::transaction::{pq_output, split_outputs, Transaction, ZcashTxOut};
 use crate::*;
 use bitcoin::hashes::Hash;
 use bitcoin::{OutPoint, TxOut};
 use near_sdk::{env, require};
 use std::io;
 use std::io::{Cursor, Read, Write};
+use zcash_primitives::transaction::components::transparent::{
+    read_txin, read_txout, write_txin, write_txout,
+};
 use zcash_primitives::transaction::fees::transparent::{InputSize, OutputView};
 use zcash_primitives::transaction::fees::FeeRule;
-use zcash_primitives::transaction::{TransactionData, TransactionDigest, TxVersion};
+use zcash_primitives::transaction::sighash::{
+    PrecomputedSighashData, V7SighashData, V7SignatureContext,
+};
+use zcash_primitives::transaction::{TransactionData, TxVersion};
 use zcash_protocol::consensus::{BlockHeight, BranchId};
 use zcash_protocol::value::Zatoshis;
 use zcash_script::script::Code;
 use zcash_transparent::address::Script;
 use zcash_transparent::bundle::Authorized;
 use zcash_transparent::bundle::TxIn as ZcashTxIn;
-use zcash_transparent::bundle::TxOut as ZcashTxOut;
 use zcash_transparent::sighash::SighashType;
 
 pub struct PsbtWrapper {
@@ -193,7 +198,7 @@ impl PsbtWrapper {
             .into_iter()
             .map(|out_point| {
                 generate_utxo_storage_key(
-                    out_point.prevout().txid().to_string(),
+                    zcash_protocol::TxId::from_bytes(*out_point.prevout().hash()).to_string(),
                     out_point.prevout().n(),
                 )
             })
@@ -230,6 +235,7 @@ impl PsbtWrapper {
             BranchId::Nu6_2 => buf.write_all(&[9u8; 1]).near_expect("ERR_PSBT_WRITE"),
             BranchId::Nu6_3 => buf.write_all(&[10u8; 1]).near_expect("ERR_PSBT_WRITE"),
             BranchId::Nu7 => buf.write_all(&[11u8; 1]).near_expect("ERR_PSBT_WRITE"),
+            BranchId::Nu8 => buf.write_all(&[12u8; 1]).near_expect("ERR_PSBT_WRITE"),
             _ => unreachable!(),
         }
         buf.write_all(&self.expiry_height.to_le_bytes())
@@ -239,24 +245,24 @@ impl PsbtWrapper {
         buf.write_all(&len.to_le_bytes())
             .near_expect("ERR_PSBT_WRITE");
 
-        for t in self.vin.clone() {
-            t.write(&mut buf).near_expect("ERR_PSBT_WRITE");
+        for t in &self.vin {
+            write_txin(&mut buf, t).near_expect("ERR_PSBT_WRITE");
         }
 
         let len = self.vout.len() as u64;
         buf.write_all(&len.to_le_bytes())
             .near_expect("ERR_PSBT_WRITE");
 
-        for t in self.vout.clone() {
-            t.write(&mut buf).near_expect("ERR_PSBT_WRITE");
+        for t in &self.vout {
+            write_txout(&mut buf, t).near_expect("ERR_PSBT_WRITE");
         }
 
         let len = self.inputs_utxo.len() as u64;
         buf.write_all(&len.to_le_bytes())
             .near_expect("ERR_PSBT_WRITE");
 
-        for t in self.inputs_utxo.clone() {
-            t.write(&mut buf).near_expect("ERR_PSBT_WRITE");
+        for t in &self.inputs_utxo {
+            write_txout(&mut buf, t).near_expect("ERR_PSBT_WRITE");
         }
 
         if let Some(orchard) = &self.orchard {
@@ -318,6 +324,7 @@ impl PsbtWrapper {
                 9 => BranchId::Nu6_2,
                 10 => BranchId::Nu6_3,
                 11 => BranchId::Nu7,
+                12 => BranchId::Nu8,
                 _ => env::panic_str("ERR_INVALID_PSBT: unsupported branch_id"),
             }
         } else {
@@ -333,7 +340,7 @@ impl PsbtWrapper {
         let mut vin = Vec::with_capacity(vin_len);
         for _ in 0..vin_len {
             vin.push(
-                ZcashTxIn::<Authorized>::read(&mut rdr)
+                read_txin(&mut rdr)
                     .unwrap_or_else(|_| env::panic_str("ERR_INVALID_PSBT: failed to read vin")),
             );
         }
@@ -344,7 +351,7 @@ impl PsbtWrapper {
         let mut vout = Vec::with_capacity(vout_len);
         for _ in 0..vout_len {
             vout.push(
-                ZcashTxOut::read(&mut rdr)
+                read_txout(&mut rdr)
                     .unwrap_or_else(|_| env::panic_str("ERR_INVALID_PSBT: failed to read vout")),
             );
         }
@@ -355,7 +362,7 @@ impl PsbtWrapper {
         let mut inputs = Vec::with_capacity(inputs_len);
         for _ in 0..inputs_len {
             inputs.push(
-                ZcashTxOut::read(&mut rdr).unwrap_or_else(|_| {
+                read_txout(&mut rdr).unwrap_or_else(|_| {
                     env::panic_str("ERR_INVALID_PSBT: failed to read input utxo")
                 }),
             );
@@ -442,11 +449,38 @@ impl PsbtWrapper {
     }
 
     pub fn get_zcash_tx(self) -> Transaction {
-        let transparent_bundle = zcash_transparent::bundle::Bundle {
-            vin: self.vin.clone(),
-            vout: self.vout.clone(),
-            authorization: zcash_transparent::bundle::Authorized,
-        };
+        let (legacy_vout, pq_vout) = split_outputs(&self.vout);
+        if !pq_vout.is_empty() {
+            require!(
+                self.orchard.is_none(),
+                "ERR_PQ_WITH_SHIELDED: a post-quantum output cannot be combined with a shielded output"
+            );
+            let bundle = zcash_transparent::bundle::Bundle::from_parts(
+                self.vin.clone(),
+                legacy_vout,
+                Vec::new(),
+                pq_vout,
+                Authorized,
+            );
+            let input_values: Vec<Zatoshis> =
+                self.inputs_utxo.iter().map(|coin| coin.value()).collect();
+            let inner_tx =
+                WrappedTransaction::to_v7_tx::<zcash_primitives::transaction::Authorized>(
+                    self.branch_id,
+                    self.expiry_height,
+                    bundle,
+                    &input_values,
+                )
+                .freeze()
+                .near_expect("ERR_TX_FREEZE: failed to freeze Zcash transaction data");
+            return Transaction { inner_tx };
+        }
+
+        let transparent_bundle = zcash_transparent::bundle::Bundle::from_legacy_parts(
+            self.vin.clone(),
+            legacy_vout,
+            Authorized,
+        );
 
         let branch_id = self.branch_id;
         let expiry = BlockHeight::from(self.expiry_height);
@@ -477,46 +511,16 @@ impl PsbtWrapper {
                 None, // sapling
                 shielded,
             )
+            .near_expect("ERR_TX_BALANCE: invalid transaction value balance")
         }
         .freeze()
-        .unwrap_or_else(|_| {
-            env::panic_str("ERR_TX_FREEZE: failed to freeze Zcash transaction data")
-        });
+        .near_expect("ERR_TX_FREEZE: failed to freeze Zcash transaction data");
 
         Transaction { inner_tx }
     }
 
     pub fn get_pending_id(self) -> String {
         self.get_zcash_tx().compute_txid().to_string()
-    }
-
-    fn tx_digest<D: TransactionDigest<TransparentUnauthorized>>(
-        &self,
-        tx_data: &TransactionData<TransparentUnauthorized>,
-        digester: D,
-    ) -> D::Digest {
-        let version = tx_data.version();
-        // Post-NU6.3 the shielded bundle lives in the Ironwood slot, so route the
-        // recovered bundle to `digest_ironwood`; earlier epochs still commit it
-        // via `digest_orchard`. Both slots are otherwise `None`.
-        let shielded = self.orchard.as_ref().map(|b| &b.bundle);
-        let (orchard_bundle, ironwood_bundle) = if is_ironwood(self.branch_id) {
-            (None, shielded)
-        } else {
-            (shielded, None)
-        };
-        digester.combine(
-            digester.digest_header(
-                version,
-                tx_data.consensus_branch_id(),
-                tx_data.lock_time(),
-                tx_data.expiry_height(),
-            ),
-            digester.digest_transparent(tx_data.transparent_bundle()),
-            digester.digest_sapling(version, None),
-            digester.digest_orchard(version, orchard_bundle),
-            digester.digest_ironwood(ironwood_bundle),
-        )
     }
 
     pub fn get_hash_to_sign(&self, vin: usize) -> [u8; 32] {
@@ -527,16 +531,36 @@ impl PsbtWrapper {
     /// transaction data and its txid digests are built once and shared by
     /// all inputs.
     pub fn get_hashes_to_sign(&self, vins: &[usize]) -> Vec<[u8; 32]> {
+        // Post-NU6.3 the shielded bundle lives in the Ironwood slot; earlier
+        // epochs commit it via the Orchard slot. `to_zcash_tx` picks the slot.
         let tx_data = WrappedTransaction::to_zcash_tx(
             &self.vin,
             &self.vout,
             &self.inputs_utxo,
             self.expiry_height,
             self.branch_id,
+            self.orchard.as_ref().map(|b| b.bundle.clone()),
         );
-        let txid_parts =
-            self.tx_digest(&tx_data, zcash_primitives::transaction::txid::TxIdDigester);
-        let transparent_bundle = tx_data
+        // A withdrawal paying a post-quantum (Bonsai) recipient is v7, which signs
+        // the ZIP 248 variant-0 digest. The bridge's inputs stay legacy ECDSA, so
+        // only the digest changes.
+        if tx_data.version() == TxVersion::V7 {
+            let sighash = V7SighashData::from_authorizing_context(&tx_data, &())
+                .near_expect("ERR_TX_DIGEST: failed to digest Zcash transaction");
+            return vins
+                .iter()
+                .map(|&index| {
+                    *sighash
+                        .signature_hash(&V7SignatureContext::Transparent { index })
+                        .near_expect("ERR_SIGHASH: failed to compute sighash")
+                        .as_ref()
+                })
+                .collect();
+        }
+        let precomputed = PrecomputedSighashData::new(tx_data, &())
+            .near_expect("ERR_TX_DIGEST: failed to digest Zcash transaction");
+        let transparent_bundle = precomputed
+            .tx()
             .transparent_bundle()
             .near_expect("ERR_NO_TRANSPARENT_BUNDLE: missing transparent bundle");
 
@@ -554,12 +578,10 @@ impl PsbtWrapper {
                     )
                     .unwrap_or_else(|_| env::panic_str("ERR_SIGNABLE_INPUT: invalid input index")),
                 );
-                *zcash_primitives::transaction::sighash::signature_hash(
-                    &tx_data,
-                    &sig_input,
-                    &txid_parts,
-                )
-                .as_ref()
+                *precomputed
+                    .signature_hash(&sig_input)
+                    .unwrap_or_else(|_| env::panic_str("ERR_SIGHASH: failed to compute sighash"))
+                    .as_ref()
             })
             .collect()
     }
@@ -596,7 +618,13 @@ impl PsbtWrapper {
 
         zip317_min_fee(
             self.vin.len(),
-            self.vout.iter().map(|i| i.serialized_size()).collect(),
+            self.vout
+                .iter()
+                .map(|output| match pq_output(output) {
+                    Some(pq) => pq.serialized_size(),
+                    None => output.serialized_size(),
+                })
+                .collect(),
             orchard_action_count,
             ironwood_action_count,
         )
@@ -636,10 +664,10 @@ fn get_branch_id(current_height: u32, config: &Config) -> BranchId {
 }
 
 /// Whether transactions at this branch id must be built as v6 with the shielded
-/// bundle routed into the Ironwood slot instead of the Orchard slot. NU7
-/// inherits the NU6.3 layout.
+/// bundle routed into the Ironwood slot instead of the Orchard slot. NU7 and
+/// NU8 inherit the NU6.3 layout.
 pub(crate) fn is_ironwood(branch_id: BranchId) -> bool {
-    matches!(branch_id, BranchId::Nu6_3 | BranchId::Nu7)
+    matches!(branch_id, BranchId::Nu6_3 | BranchId::Nu7 | BranchId::Nu8)
 }
 
 fn read_u32_le<R: Read>(r: &mut R) -> io::Result<u32> {
@@ -721,13 +749,13 @@ mod tests {
             &psbt.inputs_utxo,
             psbt.expiry_height,
             psbt.branch_id,
+            psbt.orchard.as_ref().map(|b| b.bundle.clone()),
         );
-        let txid_parts =
-            psbt.tx_digest(&tx_data, zcash_primitives::transaction::txid::TxIdDigester);
+        let precomputed = PrecomputedSighashData::new(tx_data, &()).unwrap();
         let script = psbt.inputs_utxo[vin].script_pubkey();
         let sig_input = zcash_primitives::transaction::sighash::SignableInput::Transparent(
             zcash_transparent::sighash::SignableInput::from_parts(
-                tx_data.transparent_bundle().unwrap(),
+                precomputed.tx().transparent_bundle().unwrap(),
                 SighashType::ALL,
                 vin,
                 script,
@@ -736,8 +764,7 @@ mod tests {
             )
             .unwrap(),
         );
-        *zcash_primitives::transaction::sighash::signature_hash(&tx_data, &sig_input, &txid_parts)
-            .as_ref()
+        *precomputed.signature_hash(&sig_input).unwrap().as_ref()
     }
 
     #[test]
@@ -789,5 +816,258 @@ mod tests {
         );
         // The bundle changes the sighash.
         assert_ne!(expected[0], without_orchard[0]);
+    }
+
+    fn hex_hashes(psbt: &PsbtWrapper) -> Vec<String> {
+        psbt.get_hashes_to_sign(&[0, 1])
+            .iter()
+            .map(hex::encode)
+            .collect()
+    }
+
+    /// The Ironwood bundle of the committed v6 mainnet fixture, carried by a
+    /// withdrawal-shaped PSBT.
+    fn psbt_with_ironwood(branch_id: BranchId) -> PsbtWrapper {
+        let tx = WrappedTransaction::decode(
+            include_bytes!("../../tests/data/zcash_shielded_deposit_tx_large.bin"),
+            &crate::network::Chain::ZcashMainnet,
+        )
+        .unwrap();
+        let mut psbt = psbt(branch_id, 2);
+        psbt.orchard = Some(ParsedOrchardBundle {
+            bundle: tx.inner_tx.ironwood_bundle().unwrap().clone(),
+            output: OrchardOutput {
+                amount: 1,
+                recipient_addr: [7u8; ORCHARD_RAW_ADDRESS_SIZE],
+            },
+        });
+        psbt
+    }
+
+    /// Sighashes, txids and storage keys recorded with zcash_primitives 0.31,
+    /// before the NU8 dependency bump. Chain Signatures signs these sighashes,
+    /// so a dependency bump must not move any of them.
+    #[test]
+    fn test_sighashes_match_values_before_nu8_bump() {
+        let cases = [
+            (
+                BranchId::Nu6_1,
+                [
+                    "8f00c3ce0d091a70bf3e988903f136a308460f767fd701cead493a16194fbfb0",
+                    "5e98975c194bb1e70a20b46c872847753dfa2f6ff1e98972664b089c804c0a2f",
+                ],
+                "e689d1e18a9b1b0572ecd24aca9675cb4aad6f50cce6208b6ecb5330a42901c6",
+            ),
+            (
+                BranchId::Nu6_3,
+                [
+                    "3f2b2f3adcb090492f3eda558f122561f24a36ce44c5de50f5f4119c945b2c9e",
+                    "8da63154eec08373af5f3318760fa832e4921c810446dbb25b2cf08406eab049",
+                ],
+                "77f0ab0b446426b40b733718e93c1d9628114b712e75d219cabdf1ccf611eac6",
+            ),
+            (
+                BranchId::Nu7,
+                [
+                    "01be96f68ae92f6d36aabc96e3ac18b43e376db59d6437befdecf945fb63ce85",
+                    "d1c6155aad65562c7b50048f13b2b4d45d45cba41cd759f053ff9842519ed363",
+                ],
+                "972b947e8ccbe125aa7e682d6550c42aff5fa48c53042e4967a22d232e2edefa",
+            ),
+        ];
+        for (branch_id, sighashes, txid) in cases {
+            assert_eq!(hex_hashes(&psbt(branch_id, 2)), sighashes, "{branch_id:?}");
+            assert_eq!(psbt(branch_id, 2).get_pending_id(), txid, "{branch_id:?}");
+        }
+
+        // v5 with an Orchard bundle.
+        let fixture = include_str!("../../tests/orchard_bundle_cache_170000.txt");
+        let bundle = hex::decode(fixture.lines().nth(1).unwrap().trim()).unwrap();
+        let mut orchard = psbt(BranchId::Nu6_1, 2);
+        orchard.orchard =
+            orchard_policy::extract_orchard_bundle(Some(bundle), BranchId::Nu6_1).unwrap();
+        assert_eq!(
+            hex_hashes(&orchard),
+            [
+                "785fa37e41df38bc91e3a4e18097c7de454d11adaf6167815315eb73015a6c3f",
+                "9ce3c068749e70d640d1fbfb5633303bae649e5ccfd460e5fbc45e51f4e46cbc",
+            ]
+        );
+        assert_eq!(
+            orchard.get_pending_id(),
+            "bfa4f118a0a645ac7e4e2e72c994faa76a37453e19b5a93f577d856b1413e83f"
+        );
+
+        // v6 with an Ironwood bundle.
+        let ironwood_cases = [
+            (
+                BranchId::Nu6_3,
+                [
+                    "0eacb18d5de7f53d03fdb99b3657959cf7efcdd52515e57454a06a5e15ea2a43",
+                    "e6ff26d06007f3ae58c720c9e2beb409068db3d8b708765d52b94223a7570af1",
+                ],
+                "54afb8803c12a89558400d87e95924cbb5eccd84d7f6cee4787a67a7ae2e58c2",
+                "0596a1b8f15b2529441ba659b1a718f17ee54707be40bc20b5395863b5464475",
+            ),
+            (
+                BranchId::Nu7,
+                [
+                    "ca41f36ae478cf73da22dacf0b750b2a15622fea65a1df2e0113de4a12ddc089",
+                    "586757d1c21a087f68b3ea4dc85d12b290581ed5fb5034821ba4cbe23f4ce3e1",
+                ],
+                "222fa631f63148e3e444677f81cff8892a755772f153251428e3d21a5c7bb66f",
+                "7e9d0738f958d0e553f357d6f706d4e02fe7b5e8712c9ed65a79ab43d93d0ab8",
+            ),
+        ];
+        for (branch_id, sighashes, psbt_sha, txid) in ironwood_cases {
+            let psbt = psbt_with_ironwood(branch_id);
+            assert_eq!(hex_hashes(&psbt), sighashes, "{branch_id:?}");
+            assert_eq!(
+                hex::encode(env::sha256(psbt.to_bytes())),
+                psbt_sha,
+                "{branch_id:?}"
+            );
+            assert_eq!(psbt.get_pending_id(), txid, "{branch_id:?}");
+        }
+
+        // Storage keys show the txid in its reversed (RPC) byte order.
+        let mut psbt = psbt(BranchId::Nu7, 1);
+        psbt.vin[0] = ZcashTxIn::from_parts(
+            zcash_transparent::bundle::OutPoint::new(core::array::from_fn(|i| i as u8), 3),
+            Script::default(),
+            u32::MAX,
+        );
+        assert_eq!(
+            psbt.get_utxo_storage_keys(),
+            ["1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100@3"]
+        );
+    }
+
+    /// NU8 keeps the NU7 transaction shape (v6, shielded value in the Ironwood
+    /// slot) and only changes the consensus branch id, which every sighash and
+    /// txid commits to.
+    #[test]
+    fn test_nu8_psbt() {
+        for (nu7, nu8) in [
+            (psbt(BranchId::Nu7, 2), psbt(BranchId::Nu8, 2)),
+            (
+                psbt_with_ironwood(BranchId::Nu7),
+                psbt_with_ironwood(BranchId::Nu8),
+            ),
+        ] {
+            assert_ne!(
+                nu7.get_hashes_to_sign(&[0, 1]),
+                nu8.get_hashes_to_sign(&[0, 1])
+            );
+
+            let restored = PsbtWrapper::deserialize(&nu8.serialize());
+            assert_eq!(restored.branch_id, BranchId::Nu8);
+            assert_eq!(restored.to_bytes(), nu8.to_bytes());
+            assert_eq!(
+                restored.get_hashes_to_sign(&[0, 1]),
+                nu8.get_hashes_to_sign(&[0, 1])
+            );
+
+            let tx = nu8.get_zcash_tx();
+            assert_eq!(tx.inner_tx.version(), TxVersion::V6);
+            assert_eq!(tx.inner_tx.consensus_branch_id(), BranchId::Nu8);
+            assert!(tx.inner_tx.orchard_bundle().is_none());
+            let encoded = tx.encode().unwrap();
+            let decoded =
+                WrappedTransaction::decode(&encoded, &crate::network::Chain::ZcashTestnet).unwrap();
+            assert_eq!(decoded.inner_tx.consensus_branch_id(), BranchId::Nu8);
+            assert_eq!(decoded.compute_txid(), tx.compute_txid());
+        }
+    }
+
+    /// A withdrawal paying a Bonsai recipient: the first output carries the
+    /// recipient's PQ output script, the second is legacy change.
+    fn bonsai_psbt(branch_id: BranchId) -> PsbtWrapper {
+        let mut psbt = psbt(branch_id, 2);
+        let mut script = crate::network::PQ_OUTPUT_SCRIPT_PREFIX.to_vec();
+        script.push(0x01); // Bonsai
+        script.extend_from_slice(&[0x5a; 32]);
+        // Inputs total 20_001; v7 rejects outputs that exceed them.
+        psbt.vout[0] = ZcashTxOut::new(Zatoshis::from_u64(12_000).unwrap(), Script(Code(script)));
+        psbt.vout[1] = ZcashTxOut::new(Zatoshis::from_u64(5_000).unwrap(), p2pkh(0xbb));
+        psbt
+    }
+
+    #[test]
+    fn test_bonsai_output_builds_v7() {
+        let psbt = bonsai_psbt(BranchId::Nu8);
+        let hashes = psbt.get_hashes_to_sign(&[0, 1]);
+        assert_ne!(hashes[0], hashes[1]);
+
+        let tx = bonsai_psbt(BranchId::Nu8).get_zcash_tx();
+        assert_eq!(tx.inner_tx.version(), TxVersion::V7);
+        let bundle = tx.inner_tx.transparent_bundle().unwrap();
+        assert_eq!(bundle.vout().len(), 1, "change stays a legacy output");
+        assert_eq!(bundle.pq_outputs().len(), 1);
+        assert_eq!(bundle.pq_outputs()[0].value().into_u64(), 12_000);
+
+        // `output()` lists legacy outputs first and gives the PQ output back as
+        // the script it was requested with.
+        let outputs = tx.output();
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(
+            outputs[0].script_pubkey.as_bytes(),
+            psbt.vout[1].script_pubkey().0 .0
+        );
+        assert_eq!(
+            outputs[1].script_pubkey.as_bytes(),
+            psbt.vout[0].script_pubkey().0 .0
+        );
+
+        let encoded = tx.encode().unwrap();
+        let decoded =
+            WrappedTransaction::decode(&encoded, &crate::network::Chain::ZcashTestnet).unwrap();
+        assert_eq!(decoded.compute_txid(), tx.compute_txid());
+        assert_eq!(
+            bonsai_psbt(BranchId::Nu8).get_pending_id(),
+            tx.compute_txid().to_string()
+        );
+    }
+
+    /// The digests sent to Chain Signatures must be the ones a validator
+    /// computes from the final signed transaction, or the signatures fail.
+    #[test]
+    fn test_bonsai_sighash_matches_signed_transaction() {
+        use zcash_transparent::sighash::TransparentSigningContext;
+
+        let mut psbt = bonsai_psbt(BranchId::Nu8);
+        let hashes = psbt.get_hashes_to_sign(&[0, 1]);
+        for vin in 0..psbt.vin.len() {
+            let prevout = psbt.vin[vin].prevout().clone();
+            psbt.vin[vin] = ZcashTxIn::from_parts(prevout, Script(Code(vec![0x51; 107])), u32::MAX);
+        }
+        let coins: Vec<_> = psbt
+            .vin
+            .iter()
+            .map(|txin| txin.prevout().clone())
+            .zip(psbt.inputs_utxo.iter().cloned())
+            .collect();
+        let signed = psbt.get_zcash_tx();
+        let validator = V7SighashData::from_transaction(
+            &signed.inner_tx,
+            &(),
+            &TransparentSigningContext::new(coins, vec![]),
+        )
+        .unwrap();
+        for (index, hash) in hashes.iter().enumerate() {
+            assert_eq!(
+                validator
+                    .signature_hash(&V7SignatureContext::Transparent { index })
+                    .unwrap()
+                    .as_ref(),
+                hash
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "ERR_PQ_OUTPUT_BEFORE_NU8")]
+    fn test_bonsai_output_rejected_before_nu8() {
+        bonsai_psbt(BranchId::Nu7).get_hashes_to_sign(&[0]);
     }
 }

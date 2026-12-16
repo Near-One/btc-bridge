@@ -314,7 +314,7 @@ fn signed_tx_input_signatures(tx_bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     tx.inner_tx
         .transparent_bundle()
         .unwrap()
-        .vin
+        .vin()
         .iter()
         .map(|input| {
             let pushes: Vec<Vec<u8>> = bitcoin::Script::from_bytes(&input.script_sig().0 .0)
