@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{env, near, Contract, ContractExt, VersionedContractData};
 
 #[near]
@@ -7,7 +8,7 @@ impl Contract {
     #[private]
     #[init(ignore_state)]
     pub fn migrate_state() -> Self {
-        let mut contract: Contract = env::state_read().expect("NOT INIT");
+        let mut contract: Contract = env::state_read().near_expect("NOT INIT");
         contract.data = match contract.data {
             VersionedContractData::V0(data) => VersionedContractData::Current(data.into()),
             VersionedContractData::V1(data) => VersionedContractData::Current(data.into()),

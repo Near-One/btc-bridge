@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{
     env, near, network, network::Address, require, u128_dec_format, u128_dec_format_option,
     AccountId, Contract, HashMap, PublicKey, ScriptBuf,
@@ -182,7 +183,7 @@ impl Config {
         self.string_to_script_pubkey(
             self.change_address
                 .as_ref()
-                .expect("ERR_CONFIG: change_address not configured"),
+                .near_expect("ERR_CONFIG: change_address not configured"),
         )
     }
 
@@ -192,7 +193,7 @@ impl Config {
         Address::parse(address_string, chain)
             .unwrap_or_else(|e| env::panic_str(&format!("{address_string}: {e}")))
             .script_pubkey()
-            .expect("Failed to get script pubkey")
+            .near_expect("Failed to get script pubkey")
     }
 
     /// scriptPubKey for a withdrawal target address, or `None` when the address has no
@@ -365,7 +366,7 @@ impl Contract {
             .config
             .get_mut()
             .as_mut()
-            .expect("ERR_CONFIG: contract not initialized")
+            .near_expect("ERR_CONFIG: contract not initialized")
     }
 
     pub fn internal_config(&self) -> &Config {
@@ -373,7 +374,7 @@ impl Contract {
             .config
             .get()
             .as_ref()
-            .expect("ERR_CONFIG: contract not initialized")
+            .near_expect("ERR_CONFIG: contract not initialized")
     }
 
     pub(crate) fn relayer_delta(&self, relayer_account_id: &AccountId) -> u64 {

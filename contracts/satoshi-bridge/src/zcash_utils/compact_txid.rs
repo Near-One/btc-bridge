@@ -10,6 +10,7 @@
 //! digest itself from the outputs it validates, so a lie about any supplied
 //! digest or output changes the txid and fails the inclusion check.
 
+use crate::near_expect::NearExpect;
 use bitcoin::hashes::Hash as _;
 use bitcoin::{TxOut, Txid};
 use blake2b_simd::Params;
@@ -40,7 +41,7 @@ fn hash32(personal: &[u8; 16], parts: &[&[u8]]) -> [u8; 32] {
     let hash = state.finalize();
     hash.as_bytes()
         .try_into()
-        .expect("BLAKE2b-256 produces 32 bytes")
+        .near_expect("BLAKE2b-256 produces 32 bytes")
 }
 
 /// Raw 32-byte ZIP-244 subtree digests standing in for the parts of the
@@ -81,7 +82,7 @@ fn empty_bundle_digest(value_pool: ValuePool, tx_version: OrchardTxVersion) -> [
         .unwrap_or_else(|_| env::panic_str("Invalid empty bundle commitment domain"));
     hash.as_bytes()
         .try_into()
-        .expect("BLAKE2b-256 produces 32 bytes")
+        .near_expect("BLAKE2b-256 produces 32 bytes")
 }
 
 /// ZIP 244 T.4 digest of an absent Orchard bundle; personalization differs
@@ -139,7 +140,7 @@ pub fn compact_txid(parts: &CompactTxidParts) -> Txid {
         V6_TX_VERSION_HEADER => Some(
             parts
                 .ironwood_digest
-                .unwrap_or_else(|| env::panic_str("v6 transactions require an Ironwood digest")),
+                .near_expect("v6 transactions require an Ironwood digest"),
         ),
         _ => env::panic_str("Unsupported transaction version"),
     };

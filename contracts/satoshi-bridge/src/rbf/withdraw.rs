@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{
     init_rbf_btc_pending_info, network::Address, psbt_wrapper::PsbtWrapper, require, AccountId,
     BTCPendingInfo, Contract, PendingInfoStage, PendingInfoState, RbfState,
@@ -90,14 +91,14 @@ impl Contract {
             .iter()
             .find(|v| v.script_pubkey != withdraw_change_address_script_pubkey)
             .cloned()
-            .expect("The original tx is not a user withdraw tx.")
+            .near_expect("The original tx is not a user withdraw tx.")
             .script_pubkey;
 
         let target_address = Address::from_script(
             target_address_script_pubkey.as_script(),
             self.internal_config().chain.clone(),
         )
-        .expect("Error on extract recipient address from script pubkey")
+        .near_expect("Error on extract recipient address from script pubkey")
         .to_string();
 
         target_address

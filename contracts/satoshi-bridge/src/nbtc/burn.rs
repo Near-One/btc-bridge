@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{
     env, ext_nbtc, generate_utxo_storage_key, is_promise_success, near, Contract, ContractExt,
     Event, Gas, Promise, WrappedTransaction, U128, UTXO,
@@ -76,9 +77,12 @@ impl Contract {
             success: is_success,
         };
         if is_success {
-            let tx_bytes = btc_pending_info.tx_bytes_with_sign.as_ref().unwrap();
+            let tx_bytes = btc_pending_info
+                .tx_bytes_with_sign
+                .as_ref()
+                .near_expect("ERR_MISSING_SIGNED_TX");
             let transaction = WrappedTransaction::decode(tx_bytes, &self.internal_config().chain)
-                .expect("Deserialization tx_bytes failed");
+                .near_expect("Deserialization tx_bytes failed");
             let withdraw_change_script_pubkey = config.get_change_script_pubkey();
             let mut utxo_storage_keys = vec![];
             let mut balances = vec![];
@@ -169,9 +173,12 @@ impl Contract {
             success: is_success,
         };
         if is_success {
-            let tx_bytes = btc_pending_info.tx_bytes_with_sign.as_ref().unwrap();
+            let tx_bytes = btc_pending_info
+                .tx_bytes_with_sign
+                .as_ref()
+                .near_expect("ERR_MISSING_SIGNED_TX");
             let transaction = WrappedTransaction::decode(tx_bytes, &self.internal_config().chain)
-                .expect("Deserialization tx_bytes failed");
+                .near_expect("Deserialization tx_bytes failed");
             let config = self.internal_config();
             let withdraw_change_script_pubkey = config.get_change_script_pubkey();
             let mut utxo_storage_keys = vec![];

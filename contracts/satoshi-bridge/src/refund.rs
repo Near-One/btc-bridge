@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use bitcoin::{Amount, OutPoint, TxOut, Txid};
 use near_sdk::json_types::Base64VecU8;
 
@@ -50,7 +51,7 @@ pub struct RefundRequest {
 
 impl RefundRequest {
     pub fn deposit_msg(&self) -> DepositMsg {
-        serde_json::from_str(&self.deposit_msg_json).expect("Invalid deposit_msg_json")
+        serde_json::from_str(&self.deposit_msg_json).near_expect("Invalid deposit_msg_json")
     }
 }
 
@@ -169,7 +170,7 @@ impl Contract {
             .outputs
             .into_iter()
             .nth(vout)
-            .unwrap_or_else(|| env::panic_str("vout is out of range"));
+            .near_expect("vout is out of range");
 
         // Refunds skip the block-amount ring; max-tier depth is required unconditionally.
         let config = self.internal_config();
@@ -222,7 +223,7 @@ impl Contract {
             .data()
             .refund_requests
             .get(utxo_storage_key)
-            .expect("Refund request not found")
+            .near_expect("Refund request not found")
             .into();
         let config = self.internal_config();
         if refund_request.deposit_msg().refund_address.is_some() {
@@ -250,7 +251,7 @@ impl Contract {
             .data()
             .refund_requests
             .get(utxo_storage_key)
-            .expect("Refund request not found")
+            .near_expect("Refund request not found")
             .into();
 
         let now = nano_to_sec(env::block_timestamp());
@@ -283,12 +284,12 @@ impl Contract {
                 .split(UTXO_STORAGE_KEY_TAG)
                 .next()
                 .and_then(|txid| txid.parse::<Txid>().ok())
-                .unwrap_or_else(|| env::panic_str("Invalid utxo_storage_key"));
+                .near_expect("Invalid utxo_storage_key");
             let path = get_deposit_path(&refund_request.deposit_msg());
             let script_pubkey = self
                 .generate_utxo_chain_address(&path)
                 .script_pubkey()
-                .expect("Invalid deposit address");
+                .near_expect("Invalid deposit address");
             let value = Amount::from_sat(
                 u64::try_from(refund_request.amount)
                     .unwrap_or_else(|_| env::panic_str("Amount overflow")),
@@ -305,11 +306,11 @@ impl Contract {
             let config = self.internal_config();
             let transaction =
                 crate::WrappedTransaction::decode(&refund_request.tx_bytes.0, &config.chain)
-                    .expect("Deserialization tx_bytes failed");
+                    .near_expect("Deserialization tx_bytes failed");
             let deposit_output = transaction
                 .output()
                 .get(refund_request.vout)
-                .unwrap_or_else(|| env::panic_str("vout is out of range"))
+                .near_expect("vout is out of range")
                 .clone();
             (transaction.compute_txid(), deposit_output)
         };
@@ -323,7 +324,7 @@ impl Contract {
         let refund_amount = refund_request
             .amount
             .checked_sub(refund_request.gas_fee)
-            .expect("Deposit amount too small to cover gas fee");
+            .near_expect("Deposit amount too small to cover gas fee");
         require!(
             refund_amount >= self.internal_config().min_change_amount,
             "Refund amount after gas fee is dust"
@@ -349,10 +350,10 @@ impl Contract {
     pub(crate) fn build_refund_output(&self, refund_address: &str, refund_amount: u128) -> TxOut {
         let config = self.internal_config();
         let refund_addr = crate::network::Address::parse(refund_address, config.chain.clone())
-            .expect("Invalid refund address");
+            .near_expect("Invalid refund address");
         let refund_script_pubkey = refund_addr
             .script_pubkey()
-            .expect("Invalid refund script_pubkey");
+            .near_expect("Invalid refund script_pubkey");
         TxOut {
             value: Amount::from_sat(
                 u64::try_from(refund_amount)
@@ -533,9 +534,9 @@ impl Contract {
     #[private]
     pub fn verify_refund_finalize_callback(&mut self, tx_id: String) -> bool {
         let result_bytes = env::promise_result_checked(0, MAX_BOOL_RESULT)
-            .expect("Call verify_transaction_inclusion failed");
+            .near_expect("Call verify_transaction_inclusion failed");
         let is_valid = serde_json::from_slice::<bool>(&result_bytes)
-            .expect("verify_transaction_inclusion return not bool");
+            .near_expect("verify_transaction_inclusion return not bool");
         require!(is_valid, "verify_transaction_inclusion return false");
 
         let btc_pending_info = self.internal_unwrap_btc_pending_info(&tx_id).clone();
@@ -576,10 +577,11 @@ impl Contract {
         gas_fee: Option<u128>,
     ) -> bool {
         let result_bytes = env::promise_result_checked(0, MAX_INCLUSION_INFO_RESULT)
-            .expect("Call verify_transaction_inclusion_with_heights failed");
-        let info: Option<TxInclusionInfo> = serde_json::from_slice(&result_bytes)
-            .expect("verify_transaction_inclusion_with_heights returned an unexpected payload");
-        let info = info.expect("Transaction not included in the BTC mainchain");
+            .near_expect("Call verify_transaction_inclusion_with_heights failed");
+        let info: Option<TxInclusionInfo> = serde_json::from_slice(&result_bytes).near_expect(
+            "verify_transaction_inclusion_with_heights returned an unexpected payload",
+        );
+        let info = info.near_expect("Transaction not included in the BTC mainchain");
 
         let config = self.internal_config();
         let required = config.max_required_confirmations();
@@ -593,7 +595,7 @@ impl Contract {
         let deposit_address = self.generate_utxo_chain_address(&path);
         let deposit_script_pubkey = deposit_address
             .script_pubkey()
-            .expect("Invalid deposit address");
+            .near_expect("Invalid deposit address");
         require!(
             deposit_script_pubkey == deposit_output.script_pubkey,
             "Output script_pubkey does not match deposit address"
@@ -623,7 +625,7 @@ impl Contract {
         let resolved_gas_fee = gas_fee.unwrap_or_else(|| self.get_refund_gas_fee());
         let refund_amount = amount
             .checked_sub(resolved_gas_fee)
-            .expect("Gas fee must be less than deposit amount");
+            .near_expect("Gas fee must be less than deposit amount");
         require!(
             refund_amount >= config.min_change_amount,
             "Refund amount after gas fee is dust"
@@ -639,7 +641,7 @@ impl Contract {
         .emit();
 
         let refund_request = RefundRequest {
-            deposit_msg_json: serde_json::to_string(&deposit_msg).unwrap(),
+            deposit_msg_json: serde_json::to_string(&deposit_msg).near_expect("ERR_JSON_SERIALIZE"),
             utxo_storage_key: utxo_storage_key.clone(),
             tx_bytes: Base64VecU8(Vec::new()),
             vout,

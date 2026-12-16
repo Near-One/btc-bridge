@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{
     env, ext_contract, nano_to_sec, near, require, serde_json, AccountId, Contract, ContractExt,
     Event, Gas, HashMap, Promise, PublicKey, MAX_PUBLIC_KEY_RESULT, MAX_SIGNATURE_RESULT,
@@ -52,10 +53,10 @@ impl SignatureResponse {
     pub fn to_btc_signature(&self) -> Signature {
         let r_hex = self.big_r.affine_point[2..].to_string();
         let s_hex = self.s.scalar.clone();
-        let r = hex::decode(r_hex).expect("Invalid r hex");
-        let s = hex::decode(s_hex).expect("Invalid s hex");
+        let r = hex::decode(r_hex).near_expect("Invalid r hex");
+        let s = hex::decode(s_hex).near_expect("Invalid s hex");
         let signature = bitcoin::secp256k1::ecdsa::Signature::from_compact(&[r, s].concat())
-            .expect("Invalid signature");
+            .near_expect("Invalid signature");
         Signature::sighash_all(signature)
     }
 }
@@ -92,7 +93,11 @@ impl Contract {
     ) -> Promise {
         let btc_pending_info = self.internal_unwrap_btc_pending_info(&btc_pending_sign_id);
         require!(
-            btc_pending_info.signatures[sign_index].is_none(),
+            btc_pending_info
+                .signatures
+                .get(sign_index)
+                .near_expect("Invalid sign index")
+                .is_none(),
             "Already signed"
         );
         let payload = btc_pending_info.get_psbt().get_hash_to_sign(sign_index);
@@ -208,7 +213,7 @@ impl Contract {
                     })
             })
             .reduce(Promise::and)
-            .unwrap_or_else(|| env::panic_str("Already signed"));
+            .near_expect("Already signed");
 
         // The `sign` calls get a fixed amount of gas. The callback gets its
         // static gas plus all gas left over, so the relayer can attach more
@@ -330,7 +335,7 @@ impl Contract {
     pub fn sync_root_public_key_callback(&mut self) -> bool {
         if let Ok(result_bytes) = env::promise_result_checked(0, MAX_PUBLIC_KEY_RESULT) {
             let root_public_key =
-                serde_json::from_slice::<PublicKey>(&result_bytes).expect("Invalid PublicKey");
+                serde_json::from_slice::<PublicKey>(&result_bytes).near_expect("Invalid PublicKey");
             self.internal_mut_config().chain_signatures_root_public_key = Some(root_public_key);
             let change_address = self
                 .generate_utxo_chain_address(env::current_account_id().as_str())
@@ -351,7 +356,7 @@ impl Contract {
     ) -> bool {
         if let Ok(result_bytes) = env::promise_result_checked(0, MAX_SIGNATURE_RESULT) {
             let signature = serde_json::from_slice::<SignatureResponse>(&result_bytes)
-                .expect("Invalid signature");
+                .near_expect("Invalid signature");
             require!(
                 self.internal_unwrap_btc_pending_info(&btc_pending_sign_id)
                     .signatures[sign_index]

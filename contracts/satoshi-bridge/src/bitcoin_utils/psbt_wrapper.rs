@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{generate_utxo_storage_key, SignatureResponse};
 
 use bitcoin::absolute::LockTime;
@@ -33,7 +34,7 @@ impl PsbtWrapper {
                 .collect(),
             output,
         };
-        let psbt = Psbt::from_unsigned_tx(transaction).expect("Failed to generate PSBT");
+        let psbt = Psbt::from_unsigned_tx(transaction).near_expect("Failed to generate PSBT");
 
         Self { psbt }
     }
@@ -60,7 +61,7 @@ impl PsbtWrapper {
                 .collect(),
             output,
         };
-        let mut psbt = Psbt::from_unsigned_tx(transaction).expect("Failed to generate PSBT");
+        let mut psbt = Psbt::from_unsigned_tx(transaction).near_expect("Failed to generate PSBT");
         original_psbt
             .psbt
             .inputs
@@ -114,14 +115,22 @@ impl PsbtWrapper {
     }
 
     pub fn deserialize(psbt_hex: &String) -> Self {
-        let psbt_bytes = hex::decode(psbt_hex).expect("ERR_INVALID_PSBT_HEX: failed to decode hex");
+        let psbt_bytes =
+            hex::decode(psbt_hex).near_expect("ERR_INVALID_PSBT_HEX: failed to decode hex");
         Self {
-            psbt: Psbt::deserialize(&psbt_bytes).expect("ERR_INVALID_PSBT: failed to parse PSBT"),
+            psbt: Psbt::deserialize(&psbt_bytes)
+                .near_expect("ERR_INVALID_PSBT: failed to parse PSBT"),
         }
     }
 
     pub fn extract_tx_bytes_with_sign(&self) -> Vec<u8> {
-        serialize(&self.psbt.clone().extract_tx().expect("extract_tx failed"))
+        serialize(
+            &self
+                .psbt
+                .clone()
+                .extract_tx()
+                .near_expect("extract_tx failed"),
+        )
     }
 
     pub fn get_expiry_height(&self) -> Option<u32> {
@@ -132,7 +141,7 @@ impl PsbtWrapper {
         self.psbt
             .clone()
             .extract_tx()
-            .expect("ERR_EXTRACT_TX: failed to extract transaction from PSBT")
+            .near_expect("ERR_EXTRACT_TX: failed to extract transaction from PSBT")
             .compute_txid()
             .to_string()
     }
@@ -151,7 +160,7 @@ impl PsbtWrapper {
                 let witness_utxo = self.psbt.inputs[vin]
                     .witness_utxo
                     .as_ref()
-                    .expect("ERR_MISSING_WITNESS_UTXO: input missing witness UTXO data");
+                    .near_expect("ERR_MISSING_WITNESS_UTXO: input missing witness UTXO data");
                 cache
                     .p2wpkh_signature_hash(
                         vin,
@@ -159,7 +168,7 @@ impl PsbtWrapper {
                         witness_utxo.value,
                         bitcoin::EcdsaSighashType::All,
                     )
-                    .expect("ERR_SIGHASH: failed to compute signature hash")
+                    .near_expect("ERR_SIGHASH: failed to compute signature hash")
                     .to_raw_hash()
                     .to_byte_array()
             })

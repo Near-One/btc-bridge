@@ -21,11 +21,15 @@ container_build_command = [
     "--no-abi",
 ]
 
+# The bridge rebuilds std for immediate-abort panics (see the Makefile), which
+# needs rust-src. The build image does not ship it, and cargo-near pins
+# RUSTUP_TOOLCHAIN so rust-toolchain.toml components are not installed, so the
+# container command adds it before building.
 [package.metadata.near.reproducible_build.variant.bitcoin]
-container_build_command = ["cargo", "near", "build", "non-reproducible-wasm", "--locked", "--no-abi", "--no-default-features", "--features", "bitcoin"]
+container_build_command = ["bash", "-c", "rustup component add rust-src && exec \"$@\"", "--", "cargo", "near", "build", "non-reproducible-wasm", "--locked", "--no-abi", "--no-default-features", "--features", "bitcoin", "--env", "RUSTFLAGS=-C link-arg=-s -Zunstable-options -Cpanic=immediate-abort", "--env", "RUSTC_BOOTSTRAP=1"]
 
 [package.metadata.near.reproducible_build.variant.zcash]
-container_build_command = ["cargo", "near", "build", "non-reproducible-wasm", "--locked", "--no-abi", "--no-default-features", "--features", "zcash"]
+container_build_command = ["bash", "-c", "rustup component add rust-src && exec \"$@\"", "--", "cargo", "near", "build", "non-reproducible-wasm", "--locked", "--no-abi", "--no-default-features", "--features", "zcash", "--env", "RUSTFLAGS=-C link-arg=-s -Zunstable-options -Cpanic=immediate-abort", "--env", "RUSTC_BOOTSTRAP=1"]
 
 [dependencies]
 near-sdk.workspace = true

@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::VRefundRequest;
 use crate::{
     env, near, AccountId, BlockAmountRing, BridgeFee, Config, ContractData, HashMap, HashSet,
@@ -48,7 +49,7 @@ impl From<ContractDataV0> for ContractData {
             config
                 .get()
                 .as_ref()
-                .expect("ContractDataV0: config missing"),
+                .near_expect("ContractDataV0: config missing"),
         );
         Self {
             config,
@@ -390,7 +391,7 @@ impl From<ContractDataV1> for ContractData {
             cur_reserved_protocol_fee,
             acc_protocol_fee_for_gas,
         } = c;
-        let config_v0 = config.get().clone().unwrap();
+        let config_v0 = config.get().clone().near_expect("ERR_MISSING_CONFIG");
         let new_config: Config = config_v0.into();
         let ring_capacity = BlockAmountRing::capacity_for(&new_config);
         Self {
@@ -465,7 +466,11 @@ impl From<ContractDataV2> for ContractData {
             acc_protocol_fee_for_gas,
         } = c;
 
-        let new_config: Config = config.get().clone().unwrap().into();
+        let new_config: Config = config
+            .get()
+            .clone()
+            .near_expect("ERR_MISSING_CONFIG")
+            .into();
         let ring_capacity = BlockAmountRing::capacity_for(&new_config);
         Self {
             config: LazyOption::new(StorageKey::Config, Some(new_config)),
@@ -643,7 +648,11 @@ impl From<ContractDataV3> for ContractData {
             acc_protocol_fee_for_gas,
         } = c;
 
-        let new_config: Config = config.get().clone().unwrap().into();
+        let new_config: Config = config
+            .get()
+            .clone()
+            .near_expect("ERR_MISSING_CONFIG")
+            .into();
         let ring_capacity = BlockAmountRing::capacity_for(&new_config);
         Self {
             config: LazyOption::new(StorageKey::Config, Some(new_config)),
@@ -833,7 +842,11 @@ impl From<ContractDataV4> for ContractData {
             refund_requests,
         } = c;
 
-        let new_config: Config = config.get().clone().unwrap().into();
+        let new_config: Config = config
+            .get()
+            .clone()
+            .near_expect("ERR_MISSING_CONFIG")
+            .into();
         let ring_capacity = BlockAmountRing::capacity_for(&new_config);
         Self {
             config: LazyOption::new(StorageKey::Config, Some(new_config)),
@@ -925,7 +938,7 @@ impl From<ContractDataV5> for ContractData {
             config
                 .get()
                 .as_ref()
-                .expect("ContractDataV5: config missing"),
+                .near_expect("ContractDataV5: config missing"),
         );
 
         Self {
@@ -1011,7 +1024,7 @@ impl From<ContractDataV6> for ContractData {
             config
                 .get()
                 .as_ref()
-                .expect("ContractDataV6: config missing"),
+                .near_expect("ContractDataV6: config missing"),
         );
 
         Self {
@@ -1093,7 +1106,7 @@ impl From<ContractDataV7> for ContractData {
             config
                 .get()
                 .as_ref()
-                .expect("ContractDataV7: config missing"),
+                .near_expect("ContractDataV7: config missing"),
         );
 
         Self {

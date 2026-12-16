@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::network::ORCHARD_RAW_ADDRESS_SIZE;
 use crate::zcash_utils::orchard_policy::{self, OrchardOutput, ParsedOrchardBundle};
 use crate::zcash_utils::transaction::{Transaction, TransparentUnauthorized};
@@ -52,7 +53,7 @@ impl PsbtWrapper {
             .into_iter()
             .map(|o| {
                 ZcashTxOut::new(
-                    Zatoshis::from_u64(o.value.to_sat()).unwrap(),
+                    Zatoshis::from_u64(o.value.to_sat()).near_expect("ERR_INVALID_AMOUNT"),
                     Script(Code(o.script_pubkey.to_bytes())),
                 )
             })
@@ -69,8 +70,13 @@ impl PsbtWrapper {
             })
             .collect();
 
-        let inputs =
-            vec![ZcashTxOut::new(Zatoshis::from_u64(0).unwrap(), Script::default()); vin.len()];
+        let inputs = vec![
+            ZcashTxOut::new(
+                Zatoshis::from_u64(0).near_expect("ERR_INVALID_AMOUNT"),
+                Script::default()
+            );
+            vin.len()
+        ];
 
         let branch_id = get_branch_id(current_height, config);
         let orchard = orchard_policy::extract_orchard_bundle(orchard_bundle_bytes, branch_id)
@@ -91,9 +97,9 @@ impl PsbtWrapper {
 
     pub fn validate_orchard_bundle(&self, expected_addr: String, chain: network::Chain) {
         orchard_policy::validate_orchard_bundle(
-            self.orchard.as_ref().unwrap_or_else(|| {
-                env::panic_str("ERR_NO_ORCHARD_BUNDLE: Orchard bundle is required for validation")
-            }),
+            self.orchard
+                .as_ref()
+                .near_expect("ERR_NO_ORCHARD_BUNDLE: Orchard bundle is required for validation"),
             &expected_addr,
             &chain,
         )
@@ -118,7 +124,7 @@ impl PsbtWrapper {
                 .into_iter()
                 .map(|o| {
                     ZcashTxOut::new(
-                        Zatoshis::from_u64(o.value.to_sat()).unwrap(),
+                        Zatoshis::from_u64(o.value.to_sat()).near_expect("ERR_INVALID_AMOUNT"),
                         Script(Code(o.script_pubkey.to_bytes())),
                     )
                 })
@@ -145,7 +151,7 @@ impl PsbtWrapper {
     pub fn set_input_utxo(&mut self, input_utxo: Vec<TxOut>) {
         input_utxo.iter().enumerate().for_each(|(i, v)| {
             self.inputs_utxo[i] = ZcashTxOut::new(
-                Zatoshis::from_u64(v.value.to_sat()).unwrap(),
+                Zatoshis::from_u64(v.value.to_sat()).near_expect("ERR_INVALID_AMOUNT"),
                 Script(Code(v.script_pubkey.to_bytes())),
             )
         });
@@ -177,7 +183,7 @@ impl PsbtWrapper {
     pub fn get_orchard_output_amount(&self) -> u128 {
         self.orchard
             .as_ref()
-            .unwrap_or_else(|| env::panic_str("No Orchard bundle present"))
+            .near_expect("No Orchard bundle present")
             .amount()
     }
 
@@ -219,34 +225,38 @@ impl PsbtWrapper {
         let version: u8 = 4;
         buf.push(version);
         match self.branch_id {
-            BranchId::Nu6 => buf.write_all(&[7u8; 1]).unwrap(),
-            BranchId::Nu6_1 => buf.write_all(&[8u8; 1]).unwrap(),
-            BranchId::Nu6_2 => buf.write_all(&[9u8; 1]).unwrap(),
-            BranchId::Nu6_3 => buf.write_all(&[10u8; 1]).unwrap(),
-            BranchId::Nu7 => buf.write_all(&[11u8; 1]).unwrap(),
+            BranchId::Nu6 => buf.write_all(&[7u8; 1]).near_expect("ERR_PSBT_WRITE"),
+            BranchId::Nu6_1 => buf.write_all(&[8u8; 1]).near_expect("ERR_PSBT_WRITE"),
+            BranchId::Nu6_2 => buf.write_all(&[9u8; 1]).near_expect("ERR_PSBT_WRITE"),
+            BranchId::Nu6_3 => buf.write_all(&[10u8; 1]).near_expect("ERR_PSBT_WRITE"),
+            BranchId::Nu7 => buf.write_all(&[11u8; 1]).near_expect("ERR_PSBT_WRITE"),
             _ => unreachable!(),
         }
-        buf.write_all(&self.expiry_height.to_le_bytes()).unwrap();
+        buf.write_all(&self.expiry_height.to_le_bytes())
+            .near_expect("ERR_PSBT_WRITE");
 
         let len = self.vin.len() as u64;
-        buf.write_all(&len.to_le_bytes()).unwrap();
+        buf.write_all(&len.to_le_bytes())
+            .near_expect("ERR_PSBT_WRITE");
 
         for t in self.vin.clone() {
-            t.write(&mut buf).unwrap();
+            t.write(&mut buf).near_expect("ERR_PSBT_WRITE");
         }
 
         let len = self.vout.len() as u64;
-        buf.write_all(&len.to_le_bytes()).unwrap();
+        buf.write_all(&len.to_le_bytes())
+            .near_expect("ERR_PSBT_WRITE");
 
         for t in self.vout.clone() {
-            t.write(&mut buf).unwrap();
+            t.write(&mut buf).near_expect("ERR_PSBT_WRITE");
         }
 
         let len = self.inputs_utxo.len() as u64;
-        buf.write_all(&len.to_le_bytes()).unwrap();
+        buf.write_all(&len.to_le_bytes())
+            .near_expect("ERR_PSBT_WRITE");
 
         for t in self.inputs_utxo.clone() {
-            t.write(&mut buf).unwrap();
+            t.write(&mut buf).near_expect("ERR_PSBT_WRITE");
         }
 
         if let Some(orchard) = &self.orchard {
@@ -255,32 +265,36 @@ impl PsbtWrapper {
                     Some(&orchard.bundle),
                     &mut buf,
                 )
-                .unwrap();
+                .near_expect("ERR_PSBT_WRITE");
             } else {
                 zcash_primitives::transaction::components::orchard::write_v5_bundle(
                     Some(&orchard.bundle),
                     &mut buf,
                 )
-                .unwrap();
+                .near_expect("ERR_PSBT_WRITE");
             }
 
-            buf.write_all(&[1u8; 1]).unwrap();
-            buf.write_all(&orchard.output.amount.to_le_bytes()).unwrap();
-            buf.write_all(&orchard.output.recipient_addr).unwrap();
+            buf.write_all(&[1u8; 1]).near_expect("ERR_PSBT_WRITE");
+            buf.write_all(&orchard.output.amount.to_le_bytes())
+                .near_expect("ERR_PSBT_WRITE");
+            buf.write_all(&orchard.output.recipient_addr)
+                .near_expect("ERR_PSBT_WRITE");
         } else {
-            buf.write_all(&[0u8; 1]).unwrap();
+            buf.write_all(&[0u8; 1]).near_expect("ERR_PSBT_WRITE");
         }
 
         if let Some(recipient_address) = &self.recipient_address {
-            buf.write_all(&[1u8; 1]).unwrap();
+            buf.write_all(&[1u8; 1]).near_expect("ERR_PSBT_WRITE");
             let recipient_address_bytes = recipient_address.as_bytes();
 
             let len = recipient_address_bytes.len() as u64;
-            buf.write_all(&len.to_le_bytes()).unwrap();
+            buf.write_all(&len.to_le_bytes())
+                .near_expect("ERR_PSBT_WRITE");
 
-            buf.write_all(recipient_address_bytes).unwrap();
+            buf.write_all(recipient_address_bytes)
+                .near_expect("ERR_PSBT_WRITE");
         } else {
-            buf.write_all(&[0u8; 1]).unwrap();
+            buf.write_all(&[0u8; 1]).near_expect("ERR_PSBT_WRITE");
         }
 
         buf
@@ -522,9 +536,9 @@ impl PsbtWrapper {
         );
         let txid_parts =
             self.tx_digest(&tx_data, zcash_primitives::transaction::txid::TxIdDigester);
-        let transparent_bundle = tx_data.transparent_bundle().unwrap_or_else(|| {
-            env::panic_str("ERR_NO_TRANSPARENT_BUNDLE: missing transparent bundle")
-        });
+        let transparent_bundle = tx_data
+            .transparent_bundle()
+            .near_expect("ERR_NO_TRANSPARENT_BUNDLE: missing transparent bundle");
 
         vins.iter()
             .map(|&vin| {
@@ -614,7 +628,7 @@ pub(crate) fn zip317_min_fee(
             orchard_action_count,
             ironwood_action_count,
         )
-        .unwrap()
+        .near_expect("ERR_FEE_CALCULATION")
 }
 
 fn get_branch_id(current_height: u32, config: &Config) -> BranchId {

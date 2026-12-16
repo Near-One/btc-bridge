@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{near, require, Config, Contract};
 
 pub const BLOCK_AMOUNT_RING_CAPACITY_SLACK: usize = 5;
@@ -98,11 +99,11 @@ impl BlockAmountRing {
         if new_capacity == self.cells.len() {
             return;
         }
-        let new_cap_u64 = u64::try_from(new_capacity).expect("capacity fits u64");
+        let new_cap_u64 = u64::try_from(new_capacity).near_expect("capacity fits u64");
         let mut new_cells: Vec<Option<BlockAmountCell>> = vec![None; new_capacity];
         for entry in self.cells.iter().flatten() {
-            let i =
-                usize::try_from(entry.block_height % new_cap_u64).expect("slot index fits usize");
+            let i = usize::try_from(entry.block_height % new_cap_u64)
+                .near_expect("slot index fits usize");
             let replace = match &new_cells[i] {
                 Some(existing) => entry.block_height > existing.block_height,
                 None => true,
@@ -115,8 +116,8 @@ impl BlockAmountRing {
     }
 
     fn slot(&self, block_height: u64) -> usize {
-        let cap = u64::try_from(self.capacity()).expect("capacity fits u64");
-        usize::try_from(block_height % cap).expect("slot index fits usize")
+        let cap = u64::try_from(self.capacity()).near_expect("capacity fits u64");
+        usize::try_from(block_height % cap).near_expect("slot index fits usize")
     }
 }
 
