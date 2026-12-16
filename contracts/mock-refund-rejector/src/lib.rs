@@ -5,12 +5,13 @@ use near_sdk::{env, near, serde_json, AccountId, Gas, NearToken, Promise, Promis
 #[near(serializers = [json])]
 pub struct RejectRefundMsg {
     pub bridge_id: AccountId,
-    pub utxo_id: String,
 }
 
 #[derive(Default)]
 #[near(contract_state)]
-pub struct Contract {}
+pub struct Contract {
+    utxo_id: String,
+}
 
 #[near]
 impl FungibleTokenReceiver for Contract {
@@ -26,7 +27,7 @@ impl FungibleTokenReceiver for Contract {
             Promise::new(msg.bridge_id)
                 .function_call(
                     "reject_refund".to_string(),
-                    serde_json::to_vec(&serde_json::json!({ "utxo_storage_key": msg.utxo_id }))
+                    serde_json::to_vec(&serde_json::json!({ "utxo_storage_key": self.utxo_id }))
                         .unwrap(),
                     NearToken::from_yoctonear(0),
                     Gas::from_tgas(10),
@@ -42,6 +43,10 @@ impl FungibleTokenReceiver for Contract {
 
 #[near]
 impl Contract {
+    pub fn set_utxo_id(&mut self, utxo_id: String) {
+        self.utxo_id = utxo_id;
+    }
+
     #[private]
     pub fn return_unused(&mut self, amount: U128) -> U128 {
         amount

@@ -1880,7 +1880,6 @@ async fn test_refund_request_survives_reject_during_pending_safe_mint() {
 
     let reject_msg = json!({
         "bridge_id": context.bridge_contract.id(),
-        "utxo_id": "",
     })
     .to_string();
     let deposit_msg = DepositMsg {
@@ -1905,6 +1904,13 @@ async fn test_refund_request_survives_reject_during_pending_safe_mint() {
     );
     let vout: u32 = 0;
     let key = utxo_storage_key(&tx_bytes, vout);
+    rejector
+        .call("set_utxo_id")
+        .args_json(json!({"utxo_id": key}))
+        .transact()
+        .await
+        .unwrap()
+        .unwrap();
     let blockhash = "0000000000000c3f818b0b6374c609dd8e548a0a9e61065e942cd466c426e00d".to_string();
 
     check!(context.request_refund(
