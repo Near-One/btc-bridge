@@ -1,7 +1,7 @@
 use crate::{
     env, init_rbf_btc_pending_info, nano_to_sec, psbt_wrapper::PsbtWrapper, require,
-    AccessControllable, AccountId, BTCPendingInfo, Contract, PendingInfoStage, PendingInfoState,
-    RbfState, Role,
+    AccessControllable, AccountId, BTCPendingInfo, Contract, Event, PendingInfoStage,
+    PendingInfoState, PromiseOrValue, RbfState, Role, U128,
 };
 
 impl Contract {
@@ -79,5 +79,70 @@ impl Contract {
             cancel_withdraw_rbf_psbt,
             true,
         )
+    }
+
+    pub fn internal_force_cancel_withdraw(
+        &mut self,
+        btc_pending_sign_id: &String,
+        refund: bool,
+    ) -> PromiseOrValue<bool> {
+        let btc_pending_info = self.internal_unwrap_btc_pending_info(btc_pending_sign_id);
+        // Once every input is signed the transaction can be broadcast, so its
+        // UTXOs must only be released by a confirmed (cancel) transaction.
+        btc_pending_info.assert_withdraw_original_pending_sign_tx();
+        // An MPC signature is public in the MPC receipt even if its callback
+        // fails, so only a withdraw that was never sent for signing is safe.
+        require!(
+            btc_pending_info.last_sign_time_sec == 0,
+            "Signature already requested"
+        );
+
+        let btc_pending_info = self.internal_remove_btc_pending_info(btc_pending_sign_id);
+        let utxo_storage_keys = btc_pending_info.get_psbt().get_utxo_storage_keys();
+        let account_id = btc_pending_info.account_id;
+        require!(
+            self.internal_unwrap_mut_account(&account_id)
+                .btc_pending_sign_ids
+                .remove(btc_pending_sign_id),
+            "Internal error"
+        );
+
+        let mut balances = vec![];
+        for (utxo_storage_key, vutxo) in utxo_storage_keys.iter().zip(btc_pending_info.vutxos) {
+            balances.push(U128::from(u128::from(vutxo.get_amount())));
+            require!(
+                self.data_mut()
+                    .utxos
+                    .insert(utxo_storage_key.clone(), vutxo)
+                    .is_none(),
+                "UTXO already exist"
+            );
+        }
+
+        // No fee has been taken yet: the withdraw fee is only collected on burn.
+        let amount = btc_pending_info.transfer_amount;
+        if !refund {
+            self.data_mut().acc_collected_protocol_fee += amount;
+            self.data_mut().cur_available_protocol_fee += amount;
+        }
+
+        Event::UtxoAdded {
+            utxo_storage_keys,
+            balances: Some(balances),
+        }
+        .emit();
+        Event::ForceCancelWithdraw {
+            account_id: &account_id,
+            btc_pending_id: btc_pending_sign_id,
+            amount: U128(amount),
+            refund,
+        }
+        .emit();
+
+        if refund {
+            self.internal_transfer_nbtc(&account_id, amount).into()
+        } else {
+            PromiseOrValue::Value(true)
+        }
     }
 }

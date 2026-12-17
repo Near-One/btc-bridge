@@ -143,6 +143,8 @@ impl Contract {
                 return false;
             }
         }
+        self.internal_unwrap_mut_btc_pending_info(btc_pending_sign_id)
+            .last_sign_time_sec = nano_to_sec(env::block_timestamp());
         true
     }
 

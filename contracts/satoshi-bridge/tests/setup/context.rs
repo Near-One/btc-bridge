@@ -885,6 +885,24 @@ impl Context {
             .await
     }
 
+    pub async fn force_cancel_withdraw(
+        &self,
+        user: &str,
+        btc_pending_sign_id: &str,
+        refund: bool,
+    ) -> Result<ExecutionFinalResult> {
+        self.get_account_by_name(user)
+            .call(self.bridge_contract.id(), "force_cancel_withdraw")
+            .args_json(json!({
+                "btc_pending_sign_id": btc_pending_sign_id,
+                "refund": refund,
+            }))
+            .max_gas()
+            .deposit(NearToken::from_yoctonear(1))
+            .transact()
+            .await
+    }
+
     pub async fn withdraw_rbf(
         &self,
         user: &str,

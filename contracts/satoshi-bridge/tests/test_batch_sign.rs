@@ -756,6 +756,60 @@ async fn test_batch_sign_skips_failed_mpc_result() {
     assert_complete(&context, &id).await;
 }
 
+/// Requests signatures for every input of a new withdrawal while every MPC
+/// `sign` call fails, then checks that it cannot be force canceled: the
+/// request alone means an MPC signature may exist, even if no callback
+/// stored one.
+async fn assert_force_cancel_refused_after_failed_sign(batch: bool) {
+    let worker = near_workspaces::sandbox().await.unwrap();
+    let context = setup_context(&worker).await;
+    let id = new_withdrawal(&context, 2, 1).await;
+
+    let paths: Vec<String> = pending_info(&context, &id)
+        .await
+        .vutxos
+        .iter()
+        .map(|vutxo| vutxo.get_path())
+        .collect();
+    check!(context
+        .chain_signatures_contract
+        .call("set_fail_paths")
+        .args_json(json!({ "paths": paths }))
+        .transact());
+
+    if batch {
+        assert_err(
+            &sign_batch(&context, &id, vec![0, 1]).await,
+            "Sign request failed",
+        );
+    } else {
+        for index in 0..2 {
+            check!(
+                context.sign_btc_transaction("relayer", &id, index, 0),
+                "Sign request failed"
+            );
+        }
+    }
+    let info = pending_info(&context, &id).await;
+    assert!(signed_indexes(&info).is_empty());
+    assert_ne!(info.last_sign_time_sec, 0);
+
+    check!(
+        context.force_cancel_withdraw("root", &id, true),
+        "Signature already requested"
+    );
+}
+
+#[tokio::test]
+async fn test_force_cancel_refused_after_failed_single_sign() {
+    assert_force_cancel_refused_after_failed_sign(false).await;
+}
+
+#[tokio::test]
+async fn test_force_cancel_refused_after_failed_batch_sign() {
+    assert_force_cancel_refused_after_failed_sign(true).await;
+}
+
 /// The whole attached deposit goes to the MPC `sign` calls; the first call
 /// also gets the remainder of the even split.
 #[tokio::test]
