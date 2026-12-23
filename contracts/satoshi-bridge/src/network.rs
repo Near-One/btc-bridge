@@ -14,6 +14,16 @@ pub const ORCHARD_RAW_ADDRESS_SIZE: usize = 43;
 /// Type alias for Orchard raw address bytes to avoid magic numbers.
 pub type OrchardRawAddress = [u8; ORCHARD_RAW_ADDRESS_SIZE];
 
+/// Prefix of the output "script" a withdrawal uses to name a post-quantum
+/// (Bonsai, ZIP 273) recipient: the ZIP 316 typed encoding of a Unified
+/// Address's PQ P2SH receiver, i.e. typecode `0x04`, length 33, then the scheme
+/// byte and the 32-byte commitment. It is never a valid legacy output script;
+/// the Zcash transaction builder turns it into a v7 PQ output.
+pub const PQ_OUTPUT_SCRIPT_PREFIX: [u8; 2] = [0x04, 0x21];
+
+/// Length of a PQ output script: the prefix, the scheme byte and the commitment.
+pub const PQ_OUTPUT_SCRIPT_LEN: usize = 35;
+
 #[near(serializers = [borsh, json])]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Chain {
@@ -32,6 +42,7 @@ pub struct BranchIdUpdateBlockHeight {
     pub nu6_2_update: u32,
     pub nu6_3_update: u32,
     pub nu7_update: u32,
+    pub nu8_update: u32,
 }
 
 #[cfg(feature = "zcash")]
@@ -44,6 +55,8 @@ impl BranchIdUpdateBlockHeight {
                 nu6_3_update: 3428143,
                 // https://github.com/ZcashFoundation/zebra/blob/v7.0.0/zebra-chain/src/parameters/constants.rs#L106
                 nu7_update: 3543405,
+                // https://zips.z.cash/zip-0280 (Draft)
+                nu8_update: 3685000,
             },
             Chain::ZcashTestnet => Self {
                 nu6_1_update: 3536500,
@@ -51,6 +64,8 @@ impl BranchIdUpdateBlockHeight {
                 nu6_3_update: 4134000,
                 // https://zips.z.cash/zip-0259
                 nu7_update: 4465026,
+                // https://zips.z.cash/zip-0280
+                nu8_update: 4726000,
             },
             _ => unreachable!(),
         }
@@ -60,6 +75,9 @@ impl Chain {
     #[cfg(feature = "zcash")]
     pub fn get_branch_id(&self, block_height: u32) -> BranchId {
         let block_height_update = BranchIdUpdateBlockHeight::new(self);
+        if block_height_update.nu8_update != 0 && block_height >= block_height_update.nu8_update {
+            return BranchId::Nu8;
+        }
         if block_height_update.nu7_update != 0 && block_height >= block_height_update.nu7_update {
             return BranchId::Nu7;
         }
@@ -251,6 +269,25 @@ impl Address {
                 Err("No receiver found in address".to_string())
             }
         }
+    }
+
+    /// The PQ output script (see [`PQ_OUTPUT_SCRIPT_PREFIX`]) of a Unified
+    /// Address's post-quantum receiver, if it has one.
+    pub fn pq_output_script(&self) -> Option<bitcoin::ScriptBuf> {
+        let Address::Unified { address, .. } = self else {
+            return None;
+        };
+        address
+            .items_as_parsed()
+            .iter()
+            .find_map(|item| match item {
+                Uitem::Data(Receiver::PqP2sh(receiver)) => {
+                    let mut script = PQ_OUTPUT_SCRIPT_PREFIX.to_vec();
+                    script.extend_from_slice(&receiver.to_bytes());
+                    Some(bitcoin::ScriptBuf::from_bytes(script))
+                }
+                _ => None,
+            })
     }
 
     /// Extract the Orchard receiver raw bytes from a Unified Address string for the given chain.
@@ -586,6 +623,57 @@ mod tests {
         }
     }
 
+    /// A Unified Address may carry a post-quantum (Bonsai, ZIP 273) receiver
+    /// from NU8 on. Paying it needs a v7 transaction, which the bridge does not
+    /// build, so it never yields a transparent script; an Orchard receiver next
+    /// to it stays payable.
+    #[test]
+    fn test_parse_unified_address_with_pq_receiver() {
+        use crate::network::ORCHARD_RAW_ADDRESS_SIZE;
+        use zcash_address::unified::{
+            self, Encoding, PqP2shReceiver, PqScheme, Receiver, Revision, Uitem,
+        };
+        use zcash_address::{ToAddress, ZcashAddress};
+        use zcash_protocol::consensus::NetworkType;
+
+        let pq = Uitem::Data(Receiver::PqP2sh(PqP2shReceiver::from_parts(
+            PqScheme::BONSAI,
+            [0x11; 32],
+        )));
+        let orchard = [0x22u8; ORCHARD_RAW_ADDRESS_SIZE];
+        let encode = |items| {
+            let ua = unified::Address::try_from_items(Revision::R2, items).unwrap();
+            ZcashAddress::from_unified(NetworkType::Test, ua).encode()
+        };
+
+        let with_orchard = Address::parse(
+            &encode(vec![pq.clone(), Uitem::Data(Receiver::Orchard(orchard))]),
+            Chain::ZcashTestnet,
+        )
+        .unwrap();
+        assert!(with_orchard.script_pubkey().is_err());
+        assert_eq!(with_orchard.extract_orchard_receiver().unwrap(), orchard);
+        let mut expected = vec![0x04, 0x21, 0x01];
+        expected.extend_from_slice(&[0x11; 32]);
+        assert_eq!(
+            with_orchard.pq_output_script().unwrap().as_bytes(),
+            expected.as_slice()
+        );
+        assert_eq!(expected.len(), crate::network::PQ_OUTPUT_SCRIPT_LEN);
+
+        // ZIP 316 forbids a PQ receiver next to a P2PKH or P2SH receiver, so a
+        // withdrawal target never has both a transparent script and a PQ one.
+        assert!(unified::Address::try_from_items(
+            Revision::R2,
+            vec![pq.clone(), Uitem::Data(Receiver::P2pkh([0x33; 20]))],
+        )
+        .is_err());
+
+        let pq_only = Address::parse(&encode(vec![pq]), Chain::ZcashTestnet).unwrap();
+        assert!(pq_only.script_pubkey().is_err());
+        assert!(pq_only.extract_orchard_receiver().is_err());
+    }
+
     #[cfg(feature = "zcash")]
     #[test]
     fn test_get_branch_id_activation_boundaries() {
@@ -635,7 +723,11 @@ mod tests {
             BranchId::Nu6_3
         );
         assert_eq!(Chain::ZcashTestnet.get_branch_id(4_465_026), BranchId::Nu7);
-        assert_eq!(Chain::ZcashTestnet.get_branch_id(u32::MAX), BranchId::Nu7);
+
+        // Testnet: NU8 at 4_726_000 (ZIP-0280).
+        assert_eq!(Chain::ZcashTestnet.get_branch_id(4_725_999), BranchId::Nu7);
+        assert_eq!(Chain::ZcashTestnet.get_branch_id(4_726_000), BranchId::Nu8);
+        assert_eq!(Chain::ZcashTestnet.get_branch_id(u32::MAX), BranchId::Nu8);
 
         // Mainnet: NU6.3 at 3_428_143.
         assert_eq!(
@@ -653,7 +745,11 @@ mod tests {
             BranchId::Nu6_3
         );
         assert_eq!(Chain::ZcashMainnet.get_branch_id(3_543_405), BranchId::Nu7);
-        assert_eq!(Chain::ZcashMainnet.get_branch_id(u32::MAX), BranchId::Nu7);
+
+        // Mainnet: NU8 at 3_685_000 (ZIP-0280).
+        assert_eq!(Chain::ZcashMainnet.get_branch_id(3_684_999), BranchId::Nu7);
+        assert_eq!(Chain::ZcashMainnet.get_branch_id(3_685_000), BranchId::Nu8);
+        assert_eq!(Chain::ZcashMainnet.get_branch_id(u32::MAX), BranchId::Nu8);
     }
 
     /// The consensus branch ids the bridge commits to in sighashes. A wrong
@@ -665,5 +761,6 @@ mod tests {
 
         assert_eq!(u32::from(BranchId::Nu6_3), 0x37a5_165b);
         assert_eq!(u32::from(BranchId::Nu7), 0x7719_0ad9);
+        assert_eq!(u32::from(BranchId::Nu8), 0x42e1_3092);
     }
 }

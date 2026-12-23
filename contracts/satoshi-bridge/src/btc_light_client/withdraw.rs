@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{
     env, near, require, serde_json, BTCPendingInfo, Contract, ContractExt, Gas, Promise,
     PromiseOrValue, MAX_BOOL_RESULT,
@@ -76,9 +77,9 @@ impl Contract {
         has_alternative_txs: bool,
     ) -> PromiseOrValue<bool> {
         let result_bytes = env::promise_result_checked(0, MAX_BOOL_RESULT)
-            .expect("Call verify_transaction_inclusion failed");
+            .near_expect("Call verify_transaction_inclusion failed");
         let is_valid = serde_json::from_slice::<bool>(&result_bytes)
-            .expect("verify_transaction_inclusion return not bool");
+            .near_expect("verify_transaction_inclusion return not bool");
         require!(is_valid, "verify_transaction_inclusion return false");
         self.assert_no_new_alternative_txs(&tx_id, has_alternative_txs);
         self.internal_unwrap_btc_pending_info(&tx_id)

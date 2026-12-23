@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{psbt_wrapper::PsbtWrapper, *};
 use near_contract_standards::fungible_token::receiver::FungibleTokenReceiver;
 use near_plugins::pause;
@@ -32,7 +33,7 @@ impl FungibleTokenReceiver for Contract {
             amount >= self.internal_config().min_withdraw_amount,
             "Invalid amount"
         );
-        let message = serde_json::from_str::<TokenReceiverMessage>(&msg).expect("INVALID MSG");
+        let message = serde_json::from_str::<TokenReceiverMessage>(&msg).near_expect("INVALID MSG");
         let token_id = env::predecessor_account_id();
         require!(
             token_id == self.internal_config().nbtc_account_id,

@@ -10,6 +10,7 @@
 //! digest itself from the outputs it validates, so a lie about any supplied
 //! digest or output changes the txid and fails the inclusion check.
 
+use crate::near_expect::NearExpect;
 use bitcoin::hashes::Hash as _;
 use bitcoin::{TxOut, Txid};
 use blake2b_simd::Params;
@@ -17,6 +18,7 @@ use near_sdk::json_types::Base64VecU8;
 use near_sdk::{env, near, require};
 use orchard::bundle::TxVersion as OrchardTxVersion;
 use orchard::ValuePool;
+use zcash_primitives::transaction::components::transparent::write_txout;
 use zcash_protocol::value::Zatoshis;
 use zcash_script::script::Code;
 use zcash_transparent::address::Script;
@@ -40,7 +42,7 @@ fn hash32(personal: &[u8; 16], parts: &[&[u8]]) -> [u8; 32] {
     let hash = state.finalize();
     hash.as_bytes()
         .try_into()
-        .expect("BLAKE2b-256 produces 32 bytes")
+        .near_expect("BLAKE2b-256 produces 32 bytes")
 }
 
 /// Raw 32-byte ZIP-244 subtree digests standing in for the parts of the
@@ -64,8 +66,7 @@ pub fn outputs_digest(vout: &[TxOut]) -> [u8; 32] {
         let value = Zatoshis::from_u64(out.value.to_sat())
             .unwrap_or_else(|_| env::panic_str("Output value out of range"));
         let script = Script(Code(out.script_pubkey.to_bytes()));
-        ZcashTxOut::new(value, script)
-            .write(&mut buf)
+        write_txout(&mut buf, &ZcashTxOut::new(value, script))
             .unwrap_or_else(|_| env::panic_str("Failed to serialize output"));
     }
     hash32(ZCASH_OUTPUTS_HASH_PERSONALIZATION, &[&buf])
@@ -81,7 +82,7 @@ fn empty_bundle_digest(value_pool: ValuePool, tx_version: OrchardTxVersion) -> [
         .unwrap_or_else(|_| env::panic_str("Invalid empty bundle commitment domain"));
     hash.as_bytes()
         .try_into()
-        .expect("BLAKE2b-256 produces 32 bytes")
+        .near_expect("BLAKE2b-256 produces 32 bytes")
 }
 
 /// ZIP 244 T.4 digest of an absent Orchard bundle; personalization differs
@@ -139,7 +140,7 @@ pub fn compact_txid(parts: &CompactTxidParts) -> Txid {
         V6_TX_VERSION_HEADER => Some(
             parts
                 .ironwood_digest
-                .unwrap_or_else(|| env::panic_str("v6 transactions require an Ironwood digest")),
+                .near_expect("v6 transactions require an Ironwood digest"),
         ),
         _ => env::panic_str("Unsupported transaction version"),
     };
@@ -208,6 +209,7 @@ mod tests {
     use super::*;
     use crate::zcash_utils::transaction::Transaction;
     use zcash_primitives::transaction::txid::{to_txid, TxIdDigester};
+    use zcash_primitives::transaction::{Authorized, TransactionDigest};
 
     /// Real mainnet **v5** shielded-to-transparent tx: no transparent inputs, one
     /// output, ~9 KB Orchard bundle.
@@ -252,31 +254,27 @@ mod tests {
     /// Everything a relayer precomputes off-chain for `tx`. `vout` is taken
     /// separately so a test can tamper with the outputs, leaving the digests honest.
     fn parts_for<'a>(tx: &Transaction, vout: &'a [TxOut]) -> CompactTxidParts<'a> {
-        let digests = tx.inner_tx.digest(TxIdDigester);
+        let digests = tx.inner_tx.digest(TxIdDigester, &()).unwrap();
         let transparent = digests
-            .transparent_digests
-            .as_ref()
+            .transparent_digests()
             .expect("fixture has a transparent bundle");
         let version_header = version_header_of(tx);
 
         CompactTxidParts {
             version_header,
             consensus_branch_id: u32::from(tx.inner_tx.consensus_branch_id()),
-            header_digest: to_array(&digests.header_digest),
+            header_digest: to_array(digests.header_digest()),
             prevouts_digest: to_array(&transparent.prevouts_digest),
             sequence_digest: to_array(&transparent.sequence_digest),
             sapling_digest: digests
-                .sapling_digest
-                .as_ref()
+                .sapling_digest()
                 .map_or_else(empty_sapling_digest, to_array),
             orchard_digest: digests
-                .orchard_digest
-                .as_ref()
+                .orchard_digest()
                 .map_or_else(|| empty_orchard_digest(version_header), to_array),
             ironwood_digest: (version_header == V6_TX_VERSION_HEADER).then(|| {
                 digests
-                    .ironwood_digest
-                    .as_ref()
+                    .ironwood_digest()
                     .map_or_else(empty_ironwood_digest, to_array)
             }),
             vout,
@@ -414,8 +412,9 @@ mod tests {
             let reference = to_txid(
                 tx.inner_tx.version(),
                 tx.inner_tx.consensus_branch_id(),
-                &tx.inner_tx.digest(TxIdDigester),
-            );
+                &tx.inner_tx.digest(TxIdDigester, &()).unwrap(),
+            )
+            .unwrap();
             assert_eq!(
                 compact_txid(&parts_for(&tx, &outputs)).as_byte_array(),
                 reference.as_ref(),
@@ -432,13 +431,24 @@ mod tests {
         let tx = large_v6_tx();
         let outputs = tx.output();
 
-        let mut digests = tx.inner_tx.digest(TxIdDigester);
-        digests.ironwood_digest = None;
+        let full = tx.inner_tx.digest(TxIdDigester, &()).unwrap();
+        let digests = TransactionDigest::<Authorized>::combine(
+            &TxIdDigester,
+            *full.header_digest(),
+            full.transparent_digests().cloned(),
+            full.sapling_digest().copied(),
+            full.orchard_digest().copied(),
+            None,
+            None,
+            None,
+            vec![],
+        );
         let reference = to_txid(
             tx.inner_tx.version(),
             tx.inner_tx.consensus_branch_id(),
             &digests,
-        );
+        )
+        .unwrap();
 
         let mut parts = parts_for(&tx, &outputs);
         parts.ironwood_digest = Some(empty_ironwood_digest());

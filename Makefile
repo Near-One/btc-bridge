@@ -4,6 +4,14 @@ BRIDGE_MANIFEST := $(MAKEFILE_DIR)/contracts/satoshi-bridge/Cargo.toml
 
 RFLAGS="-C link-arg=-s"
 
+# Bridge wasm: panics abort immediately instead of formatting a message, which
+# drops std's panic machinery and every panic location from the binary. Needs a
+# std rebuilt with that strategy (.cargo/config.toml), so unstable flags are
+# enabled on the pinned stable toolchain. require!/env::panic_str/near_expect
+# messages are unaffected; Rust's own panics (overflow, indexing) become a bare
+# wasm trap.
+WASM_ENV = --env 'RUSTFLAGS=-C link-arg=-s -Zunstable-options -Cpanic=immediate-abort' --env RUSTC_BOOTSTRAP=1
+
 FEATURES = bitcoin zcash
 
 # Tests additionally need the Orchard proving circuit for the bundle fixtures.
@@ -32,7 +40,7 @@ $(foreach feature,$(FEATURES), \
 
 $(foreach feature,$(FEATURES), \
 	$(eval build-local-$(feature): ; \
-		cargo near build non-reproducible-wasm --no-default-features --features "$(feature)" --manifest-path $(BRIDGE_MANIFEST) --no-abi && \
+		cargo near build non-reproducible-wasm --no-default-features --features "$(feature)" --manifest-path $(BRIDGE_MANIFEST) --no-abi $(WASM_ENV) && \
 		mkdir -p res && mv ./target/near/satoshi_bridge/satoshi_bridge.wasm ./res/$(feature)_bridge.wasm \
 	) \
 )

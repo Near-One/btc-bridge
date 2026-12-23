@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{env, network::Address, BtcPublicKey, Contract};
 
 use k256::elliptic_curve::{
@@ -12,8 +13,9 @@ const EPSILON_DERIVATION_PREFIX: &str = "near-mpc-recovery v0.1.0 epsilon deriva
 fn near_public_key_to_affine_point(pk: near_sdk::PublicKey) -> k256::AffinePoint {
     let mut bytes = pk.into_bytes();
     bytes[0] = 0x04;
-    let point = k256::EncodedPoint::from_bytes(bytes).expect("Invalid MPC public key");
-    Option::from(k256::AffinePoint::from_encoded_point(&point)).expect("Invalid MPC public key")
+    let point = k256::EncodedPoint::from_bytes(bytes).near_expect("Invalid MPC public key");
+    Option::from(k256::AffinePoint::from_encoded_point(&point))
+        .near_expect("Invalid MPC public key")
 }
 
 fn derive_key(public_key: k256::AffinePoint, epsilon: k256::Scalar) -> k256::AffinePoint {
@@ -26,15 +28,15 @@ fn derive_epsilon(account_id: &str, path: &str) -> k256::Scalar {
     hasher.update(derivation_path);
     let hash: [u8; 32] = hasher.finalize().into();
     let bytes = k256::U256::from_be_slice(hash.as_slice());
-    k256::Scalar::from_repr(bytes.to_be_byte_array())
-        .expect("Derived epsilon value falls outside of the field")
+    Option::from(k256::Scalar::from_repr(bytes.to_be_byte_array()))
+        .near_expect("Derived epsilon value falls outside of the field")
 }
 
 impl Contract {
     pub fn get_public_key_by_path(&self, path: String) -> String {
         let public_key_bytes = self.generate_public_key(&path);
         let uncompressed_btc_public_key =
-            BtcPublicKey::from_slice(&public_key_bytes).expect("Invalid public key bytes");
+            BtcPublicKey::from_slice(&public_key_bytes).near_expect("Invalid public key bytes");
 
         uncompressed_btc_public_key.inner.to_string()
     }
@@ -46,7 +48,7 @@ impl Contract {
             self.internal_config()
                 .chain_signatures_root_public_key
                 .clone()
-                .expect("Missing chain_signatures_root_public_key"),
+                .near_expect("Missing chain_signatures_root_public_key"),
         );
         let epsilon = derive_epsilon(env::current_account_id().as_ref(), path);
         let user_pk = derive_key(mpc_pk, epsilon);
@@ -57,18 +59,18 @@ impl Contract {
     pub fn generate_btc_public_key(&self, path: &str) -> BtcPublicKey {
         let public_key_bytes = self.generate_public_key(path);
         let uncompressed_btc_public_key =
-            BtcPublicKey::from_slice(&public_key_bytes).expect("Invalid public key bytes");
+            BtcPublicKey::from_slice(&public_key_bytes).near_expect("Invalid public key bytes");
         uncompressed_btc_public_key
             .inner
             .to_string()
             .parse()
-            .unwrap()
+            .near_expect("ERR_INVALID_PUBLIC_KEY")
     }
 
     pub fn generate_utxo_chain_address(&self, path: &str) -> Address {
         let btc_public_key = self.generate_btc_public_key(path);
         Address::from_pubkey(self.internal_config().chain.clone(), btc_public_key)
-            .expect("Invalid public key")
+            .near_expect("Invalid public key")
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use near_plugins::AccessControllable;
 
 use crate::{
@@ -137,7 +138,9 @@ impl Contract {
                 u128::from(v.value.to_sat())
             })
             .sum::<u128>();
-        let gas_fee = input_amount - output_amount;
+        let gas_fee = input_amount
+            .checked_sub(output_amount)
+            .near_expect("The output amount exceeds the input amount");
         Self::check_min_fee_chain_specific(psbt, gas_fee);
         if !is_cancel {
             require!(
@@ -197,7 +200,7 @@ impl Contract {
                 } else {
                     let output_address =
                         Address::from_script(&output.script_pubkey, config.chain.clone())
-                            .expect("Unsupported btc address type");
+                            .near_expect("Unsupported btc address type");
                     env::panic_str(
                         format!("Invalid transaction output address: {}", output_address).as_str(),
                     );
@@ -225,8 +228,13 @@ impl Contract {
                 )
             );
         }
-        let gas_fee = total_input_amount - total_output_amount;
-        let expected_received_amount = amount - withdraw_fee - gas_fee;
+        let gas_fee = total_input_amount
+            .checked_sub(total_output_amount)
+            .near_expect("The output amount exceeds the input amount");
+        let expected_received_amount = amount
+            .checked_sub(withdraw_fee)
+            .and_then(|amount| amount.checked_sub(gas_fee))
+            .near_expect("The amount does not cover the withdraw fee and gas fee");
         require!(
             actual_received_amount == expected_received_amount,
             format!(
@@ -258,7 +266,7 @@ impl Contract {
                 script_pubkey: self
                     .generate_utxo_chain_address(&v.get_path())
                     .script_pubkey()
-                    .expect("Invalid address"),
+                    .near_expect("Invalid address"),
             })
             .collect();
 

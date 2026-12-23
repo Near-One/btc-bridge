@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{
     env, near, network, network::Address, require, u128_dec_format, u128_dec_format_option,
     AccountId, BTCPendingInfo, Contract, HashMap, PublicKey, ScriptBuf,
@@ -182,7 +183,7 @@ impl Config {
         self.string_to_script_pubkey(
             self.change_address
                 .as_ref()
-                .expect("ERR_CONFIG: change_address not configured"),
+                .near_expect("ERR_CONFIG: change_address not configured"),
         )
     }
 
@@ -192,7 +193,7 @@ impl Config {
         Address::parse(address_string, chain)
             .unwrap_or_else(|e| env::panic_str(&format!("{address_string}: {e}")))
             .script_pubkey()
-            .expect("Failed to get script pubkey")
+            .near_expect("Failed to get script pubkey")
     }
 
     /// scriptPubKey for a withdrawal target address, or `None` when the address has no
@@ -201,13 +202,21 @@ impl Config {
     /// withdrawal's transparent outputs are all change and there is no target scriptPubKey
     /// to match against. The address must still be parseable for the configured chain; an
     /// unparseable address panics, matching `string_to_script_pubkey`.
+    ///
+    /// A Unified Address with a post-quantum (Bonsai) receiver yields its PQ output script
+    /// instead (see [`network::PQ_OUTPUT_SCRIPT_PREFIX`]), so a withdrawal names that
+    /// recipient as an ordinary output. The order of the two lookups does not matter:
+    /// ZIP 316 forbids a PQ receiver next to a P2PKH or P2SH receiver, so an address has
+    /// at most one of them.
     pub fn target_script_pubkey(&self, address_string: &str) -> Option<ScriptBuf> {
         let chain = self.get_utxo_network();
 
-        Address::parse(address_string, chain)
-            .unwrap_or_else(|e| env::panic_str(&format!("{address_string}: {e}")))
+        let address = Address::parse(address_string, chain)
+            .unwrap_or_else(|e| env::panic_str(&format!("{address_string}: {e}")));
+        address
             .script_pubkey()
             .ok()
+            .or_else(|| address.pq_output_script())
     }
 
     pub fn get_utxo_network(&self) -> network::Chain {
@@ -374,7 +383,7 @@ impl Contract {
             .config
             .get_mut()
             .as_mut()
-            .expect("ERR_CONFIG: contract not initialized")
+            .near_expect("ERR_CONFIG: contract not initialized")
     }
 
     pub fn internal_config(&self) -> &Config {
@@ -382,7 +391,7 @@ impl Contract {
             .config
             .get()
             .as_ref()
-            .expect("ERR_CONFIG: contract not initialized")
+            .near_expect("ERR_CONFIG: contract not initialized")
     }
 
     pub(crate) fn relayer_delta(&self, relayer_account_id: &AccountId) -> u64 {

@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::{
     assert_one_yocto, env, get_deposit_path, near, require, AccessControllable, Account, AccountId,
     ConfigUpdate, Contract, ContractExt, DepositMsg, DepositTxProof, Event, HashSet, Promise, Role,
@@ -36,19 +37,21 @@ impl Contract {
     #[access_control_any(roles(Role::DAO))]
     pub fn add_super_admin(&mut self, account_id: AccountId) {
         assert_one_yocto();
-        let is_success = self.acl_add_super_admin(account_id.clone()).unwrap();
+        let is_success = self
+            .acl_add_super_admin(account_id.clone())
+            .near_expect("ERR_ACL: caller lacks permission");
         require!(is_success, "acl_add_super_admin failed");
         let is_success = self
             .acl_grant_role(Role::DAO.into(), account_id.clone())
-            .unwrap();
+            .near_expect("ERR_ACL: caller lacks permission");
         require!(is_success, "acl_grant_role DAO failed");
         let is_success = self
             .acl_grant_role(Role::PauseManager.into(), account_id.clone())
-            .unwrap();
+            .near_expect("ERR_ACL: caller lacks permission");
         require!(is_success, "acl_grant_role PauseManager failed");
         let is_success = self
             .acl_grant_role(Role::UnpauseManager.into(), account_id.clone())
-            .unwrap();
+            .near_expect("ERR_ACL: caller lacks permission");
         require!(is_success, "acl_grant_role UnpauseManager failed");
         if !self.check_account_exists(&account_id) {
             self.internal_set_account(&account_id, Account::new(&account_id));
@@ -65,15 +68,17 @@ impl Contract {
         );
         let is_success = self
             .acl_revoke_role(Role::DAO.into(), account_id.clone())
-            .unwrap();
+            .near_expect("ERR_ACL: caller lacks permission");
         require!(is_success, "acl_revoke_role DAO failed");
         let is_success = self
             .acl_revoke_role(Role::PauseManager.into(), account_id.clone())
-            .unwrap();
+            .near_expect("ERR_ACL: caller lacks permission");
         require!(is_success, "acl_revoke_role PauseManager failed");
         // Accounts created before UnpauseManager existed may not hold this role; tolerate that.
         self.acl_revoke_role(Role::UnpauseManager.into(), account_id.clone());
-        let is_success = self.acl_revoke_super_admin(account_id.clone()).unwrap();
+        let is_success = self
+            .acl_revoke_super_admin(account_id.clone())
+            .near_expect("ERR_ACL: caller lacks permission");
         require!(is_success, "acl_revoke_super_admin failed");
     }
 
@@ -84,7 +89,7 @@ impl Contract {
         for operator in operators {
             let is_success = self
                 .acl_grant_role(Role::Operator.into(), operator.clone())
-                .unwrap();
+                .near_expect("ERR_ACL: caller lacks permission");
             require!(is_success, format!("Already exist operator: {}", operator));
             if !self.check_account_exists(&operator) {
                 self.internal_set_account(&operator, Account::new(&operator));
@@ -99,7 +104,7 @@ impl Contract {
         for operator in operators {
             let is_success = self
                 .acl_revoke_role(Role::Operator.into(), operator.clone())
-                .unwrap();
+                .near_expect("ERR_ACL: caller lacks permission");
             require!(is_success, format!("Invalid operator: {}", operator));
         }
     }

@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use crate::*;
 use near_plugins::{access_control_any, pause};
 
@@ -264,7 +265,7 @@ impl Contract {
             .data_mut()
             .lost_found
             .remove(&account_id)
-            .expect("The account does not have lostfound");
+            .near_expect("The account does not have lostfound");
         self.internal_transfer_nbtc(&account_id, amount)
     }
 

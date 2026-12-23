@@ -1,3 +1,4 @@
+use crate::near_expect::NearExpect;
 use bitcoin::hashes::Hash;
 
 use crate::{env, require, NearToken, Promise, Timestamp};
@@ -122,7 +123,7 @@ pub fn verify_secp256k1_signature(public_key: &Vec<u8>, message: &str, signature
     }
     let msg_hash = bitcoin::sign_message::signed_msg_hash(message).to_byte_array();
     let recovered_pk = env::ecrecover(&msg_hash, &signature[1..65], recovery_id, true)
-        .unwrap()
+        .near_expect("ERR_ECRECOVER")
         .to_vec();
     &recovered_pk == public_key
 }
